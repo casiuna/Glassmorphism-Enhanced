@@ -12,18 +12,15 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 OUTPUT = ROOT / 'test-results/release'
 PLUGIN = ['komari-plugin.json', 'script.js', 'protocol.cjs', 'storage.cjs', 'request-limits.cjs', 'LICENSE']
-HELPER = ['enhanced_route_helper.py', 'enhanced_probe_v2.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE']
+HELPER = ['enhanced_route_helper.py', 'enhanced_probe_v2.py', 'enhanced_probe_tq.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE']
 
 def main():
     OUTPUT.mkdir(parents=True, exist_ok=True)
     commit = subprocess.check_output(['git', 'rev-parse', 'HEAD'], cwd=ROOT, text=True).strip()
-    short = subprocess.check_output(['git', 'rev-parse', '--short', 'HEAD'], cwd=ROOT, text=True).strip()
     dirty = bool(subprocess.check_output(['git', 'status', '--porcelain=v1'], cwd=ROOT, text=True).strip())
     plugin_manifest = json.loads((ROOT / 'companion/enhanced-route-probe/komari-plugin.json').read_text())
     helper_manifest = json.loads((ROOT / 'companion/helper/helper-version.json').read_text())
     plugin_base, helper_base = plugin_manifest['version'], helper_manifest['version']
-    plugin_manifest['version'] += '+git.' + short
-    helper_manifest['version'] += '+git.' + short
     def metadata(version):
         return json.dumps({'commit': commit, 'dirty': dirty, 'kind': 'stable-release', 'channel': 'stable', 'version': version}, sort_keys=True).encode() + b'\n'
     plugin = OUTPUT / f'enhanced-route-probe-{plugin_base}.zip'
@@ -58,8 +55,8 @@ def main():
         assets.append(theme)
     records = [{'path': str(path), 'sha256': hashlib.sha256(path.read_bytes()).hexdigest(), 'bytes': path.stat().st_size} for path in assets]
     report = {'commit': commit, 'dirty': dirty, 'artifacts': records, 'published': False}
-    (OUTPUT / 'artifacts.json').write_text(json.dumps(report, indent=2) + '\n')
-    (OUTPUT / 'SHA256SUMS').write_text(''.join(row['sha256'] + '  ' + Path(row['path']).name + '\n' for row in records))
+    (OUTPUT / 'route-artifacts.json').write_text(json.dumps(report, indent=2) + '\n')
+    (OUTPUT / 'SHA256SUMS-route').write_text(''.join(row['sha256'] + '  ' + Path(row['path']).name + '\n' for row in records))
     print(json.dumps(report, indent=2))
 
 if __name__ == '__main__':

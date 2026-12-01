@@ -1,8 +1,10 @@
-# Enhanced v1.2.1 · 可选伴生组件 0.3.0
+# Enhanced · 可选伴生组件
 
-**普通用户不需要阅读本页才能安装主题。** [原生主题 ZIP](../README.md#普通主题安装推荐) 已包含标签、手动线路、Ping、Transit、价格和独立流量周期等基础功能，不需要 Plugin、Helper、Full 或远程执行。
+**普通用户不需要阅读本页才能安装主题。** 原生主题不需要回程插件、Helper、Full 或远程执行。独立流量周期使用另一款可选插件，见[流量周期指南](traffic-cycles.md)。
 
-本页仅说明默认关闭的实验性自动采集链路。Theme / Full 为 `1.2.1`，Plugin / Helper 为 `0.3.0+git.0332d5f`，实测隔离后端为 Komari 1.6.0；1.6.1 未实测。组件已经正式发行，不等于实时公网采集和可靠商业线路识别已通过生产验收。
+本页说明默认关闭的可选自动采集链路。v1.3.22 配套 Return Route Plugin `0.4.6` 与 Helper `0.4.2`，可从对应发行的 Components 包取得。先更换回程插件，再按需逐台更换 Helper。TQ 标签保留独立的 CMIN2，普通移动（含 CMNET）统一显示为 CMI；这是显示约定，不改写实际采集的 ASN。下方 v1.2.1 资产列表是历史版本索引；v1.2.1 使用 `0.3.0+git.0332d5f`。
+
+Helper `0.4.2` 使用三网各 10 个固定 TCP 目标；摘要显示最佳已观测线路，不保证商业线路、SLA 或每次探测到达终点。更新失败保留已有有效标签和时间。相对旧探测策略的变化，以及 IP 画像和访客摘要的权限边界，见 [v1.3.22 发布说明](release-notes-v1.3.22.md)。
 
 ## 安装范围与职责
 
@@ -10,7 +12,7 @@
 - **节点 Helper**：仅在明确授权、需要实际源端探测的节点本机安装。面板服务器不能替其他 VPS 测量它们的实际回程，不要求所有被监控节点安装 Helper。
 - **原生 Agent**：保持原有监控和 Ping 能力，不由 Enhanced 开启远控、改写配置、替换或重启。禁用远程执行不影响主题和手动线路。原生任务替代 Helper 仅完成审计，没有实现通用 Shell 桥接。
 
-需要统一高级安装／备份／回滚工具时，阅读 [可选 Full 指南](full.md)。Full 内包含：
+需要统一高级安装／备份／回滚工具时，阅读 [可选 Full 指南](full.md)。历史 v1.2.1 Full 内包含：
 
 - `komari-theme-Glassmorphism-build-0332d5f.zip`：可单独上传的原生主题 ZIP。
 - `enhanced-route-probe-0.3.0.zip`：原生 Plugin ZIP，批准范围仅为 Node 兼容模块和固定 HTTP routes，不包含 system RPC / exec / SSH。

@@ -2,8 +2,6 @@
 
 ## Isolation and pinned inputs
 
-- Session: `20261019_060547_b240f6` (desktop/default); no previous session resumed.
-- Worktree: `/home/hermes/workspaces/komari-110-20261019_060547_b240f6/theme`.
 - Branch: `feat/komari-1.6.0`, independent bare repository, fork main baseline `20109bfab5de1278c94d6344114dfd50f3ecf496`.
 - Komari `1.6.0`: `1b76b7ad5bc3de6529bb7f0577069b4ac241fec3`.
 - Komari `1.5.1`: `f0cc0fba38ce161935372633cae5248c934e2b23` (peeled tag).

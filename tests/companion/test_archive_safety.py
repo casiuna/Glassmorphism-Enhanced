@@ -24,7 +24,7 @@ bundle = importlib.import_module('enhanced_full.bundle')
 HELPER_FILES, helper_members = bundle.HELPER_FILES, bundle.helper_members
 Refused = importlib.import_module('enhanced_full.safety').Refused
 
-EXPECTED = frozenset({'enhanced_route_helper.py', 'enhanced_probe_v2.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE', 'BUILD.json'})
+EXPECTED = frozenset({'enhanced_route_helper.py', 'enhanced_probe_v2.py', 'enhanced_probe_tq.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE', 'BUILD.json'})
 
 
 def load(name, path):

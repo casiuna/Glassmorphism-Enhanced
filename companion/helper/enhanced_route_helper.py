@@ -72,7 +72,7 @@ def panel_url(value, allow_loopback=False):
 
 def read_config(path, fixture_dir, *, replay=False):
     config = json.loads(private_text(path, 16384))
-    if not isinstance(config, dict) or set(config) - {'panel', 'uuid', 'tokenFile', 'enabled', 'allowLoopback', 'probeProtocols', 'addressFamily', 'cymruEnabled', 'cymruConsent', 'prefixHints', 'cdnTargets'}:
+    if not isinstance(config, dict) or set(config) - {'panel', 'uuid', 'tokenFile', 'enabled', 'allowLoopback', 'probeProtocols', 'addressFamily', 'cymruEnabled', 'cymruConsent', 'prefixHints', 'cdnTargets', 'tqTcp', 'ipProfile'}:
         raise HelperError('unknown-config-fields')
     if not isinstance(config.get('uuid'), str) or not UUID.fullmatch(config['uuid']):
         raise HelperError('invalid-uuid')
@@ -92,6 +92,17 @@ def read_config(path, fixture_dir, *, replay=False):
             raise HelperError('invalid-local-probe-option')
     if config.get('cymruEnabled') and (not config.get('cymruConsent') or 'probeProtocols' not in config):
         raise HelperError('external-asn-consent-required')
+    if 'tqTcp' in config and (config['tqTcp'] is not True or config.get('probeProtocols') != ['tcp'] or config.get('cdnTargets') or config.get('prefixHints')):
+        raise HelperError('TQ requires a local TCP-only policy with no CDN or prefix overrides')
+    if 'ipProfile' in config:
+        # Private endpoint (may be a self-hosted mirror); only used inside TQ jobs.
+        if config.get('tqTcp') is not True:
+            raise HelperError('ipProfile requires the TQ TCP policy')
+        try:
+            from enhanced_probe_tq import validate_ip_profile_config
+            validate_ip_profile_config(config['ipProfile'], probe_module().public_ip)
+        except ValueError:
+            raise HelperError('invalid-local-ip-profile') from None
     if 'cdnTargets' in config:
         module = probe_module()
         module.cdn_profiles(config['cdnTargets'])
@@ -234,13 +245,21 @@ def cycle(config, fixture_dir=None):
     job = response.get('job')
     if job is None:
         return response.get('state', 'idle')
-    if not isinstance(job, dict) or set(job) not in ({'id', 'city', 'lease', 'leaseUntil'}, {'id', 'city', 'lease', 'leaseUntil', 'targetBinding'}) or not JOB_ID.fullmatch(str(job.get('id'))) or not JOB_ID.fullmatch(str(job.get('lease'))) or not isinstance(job.get('city'), str) or (job['city'] not in TARGETS and job['city'] not in config.get('cdnTargets', {})):
+    # Plugin 0.4.4+ adds a boolean `ipProfile` to TQ jobs (per-node checkbox in the panel).
+    if isinstance(job, dict) and 'ipProfile' in job and (type(job['ipProfile']) is not bool or job.get('city') != 'tq-tcp'):
+        raise HelperError('invalid-fixed-job')
+    if not isinstance(job, dict) or set(job) - {'ipProfile'} not in ({'id', 'city', 'lease', 'leaseUntil'}, {'id', 'city', 'lease', 'leaseUntil', 'targetBinding'}) or not JOB_ID.fullmatch(str(job.get('id'))) or not JOB_ID.fullmatch(str(job.get('lease'))) or not isinstance(job.get('city'), str) or (job['city'] not in TARGETS and job['city'] not in config.get('cdnTargets', {}) and job['city'] != 'tq-tcp'):
         raise HelperError('invalid-fixed-job')
     if not isinstance(job['leaseUntil'], (int, float)) or not time.time() * 1000 < job['leaseUntil'] <= time.time() * 1000 + 240000:
         raise HelperError('invalid-lease-time')
     module = probe_module()
     try:
-        if job['city'] == module.CDN_ID:
+        if config.get('tqTcp') or job['city'] == 'tq-tcp':
+            if config.get('tqTcp') is not True or job['city'] != 'tq-tcp' or fixture_dir or 'targetBinding' in job:
+                raise HelperError('TQ jobs require matching TCP-only policy on both ends')
+            from enhanced_probe_tq import run_job
+            result = run_job(config, job, execute_trace, module, private_text)
+        elif job['city'] == module.CDN_ID:
             if fixture_dir:
                 raise HelperError('CDN-fixtures-not-live-evidence')
             result = module.run_cdn_job(config, job, execute_trace, private_text)

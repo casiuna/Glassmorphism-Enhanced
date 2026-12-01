@@ -71,6 +71,11 @@ const invalidV2 = [
     p.asnLookup.queries = 2
   }))],
   ['negative query count', r => r.carriers.telecom.tcp.asnLookup.failures = -1],
+  ['unexpected lookup metadata', r => r.carriers.telecom.tcp.asnLookup.command = 'not-permitted'],
+  ['partial lookup diagnostics', r => r.carriers.telecom.tcp.asnLookup.notQueried = 0],
+  ['inconsistent lookup diagnostics', r => Object.assign(r.carriers.telecom.tcp.asnLookup, { queryFailures: 1, notQueried: 0, budgetExhausted: 0 })],
+  ['unbounded lookup diagnostics', r => Object.assign(r.carriers.telecom.tcp.asnLookup, { queryFailures: 0, notQueried: 81, budgetExhausted: 81 })],
+  ['disabled lookup diagnostics activity', r => Object.assign(r.carriers.telecom.tcp.asnLookup, { failures: 1, queryFailures: 1, notQueried: 0, budgetExhausted: 0 })],
   ['batch time after validity window', r => r.collectedAt = '2099-01-01T00:00:00.000Z'],
   ['row time after batch', r => r.carriers.telecom.tcp.collectedAt = new Date(Date.parse(r.collectedAt) + 1).toISOString()],
   ['row time too old', r => r.carriers.telecom.tcp.collectedAt = new Date(Date.parse(r.collectedAt) - 300001).toISOString()],

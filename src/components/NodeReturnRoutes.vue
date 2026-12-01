@@ -7,17 +7,30 @@ import { useAppStore } from '@/stores/app'
 import { RETURN_CARRIER_NAMES } from '@/utils/returnRouteClassification'
 import { returnRouteTime, summaryReturnRoutes } from '@/utils/returnRouteDisplay'
 
-const props = defineProps<{ uuid: string }>()
+// `inline` = three-column summary, hidden without a valid result (detail page).
+// `row`    = node card slot under the network strip: keeps its place while route display
+//            is on so cards stay equal height; empty state is neutral text, never a guess.
+const props = withDefaults(defineProps<{ uuid: string, variant?: 'inline' | 'row' }>(), { variant: 'inline' })
 const app = useAppStore()
-const { entries, visible, companionStatus, rawEvidence, protocolEvidence } = useNodeReturnRoutes(() => props.uuid)
+const { entries, visible, companionStatus, rawEvidence, protocolEvidence, publicEnabled } = useNodeReturnRoutes(() => props.uuid)
 const canInspect = computed(() => app.privateFeaturesAllowed)
-const current = computed(() => summaryReturnRoutes(entries.value, canInspect.value))
+// Automatic TQ labels are card-safe for everyone once the public summary is enabled.
+const current = computed(() => summaryReturnRoutes(entries.value, canInspect.value || publicEnabled.value))
+const isRow = computed(() => props.variant === 'row')
 const sourceNames = { manual: '手动', auto: '自动', fixture: '模拟', replay: '历史实测回放' }
 </script>
 
 <template>
-  <section v-if="visible && current.length" data-return-routes :data-route-node="uuid" aria-label="线路信息" class="@container/route min-w-0" @click.stop @keydown.stop>
-    <details v-if="canInspect" class="group/routes min-w-0">
+  <section
+    v-if="visible && (current.length || isRow)"
+    data-return-routes :data-route-node="uuid" :data-route-variant="variant" aria-label="线路信息"
+    class="@container/route min-w-0"
+    @click.stop @keydown.stop
+  >
+    <p v-if="isRow && !current.length" data-route-empty class="text-center text-[11px] leading-4 text-muted-foreground/60">
+      {{ app.lang === 'zh-CN' ? '暂无线路' : 'No route yet' }}
+    </p>
+    <details v-else-if="canInspect" class="group/routes min-w-0">
       <summary aria-label="查看线路详情" class="block cursor-pointer list-none [&::-webkit-details-marker]:hidden">
         <ReturnRouteSummary :entries="current" />
       </summary>

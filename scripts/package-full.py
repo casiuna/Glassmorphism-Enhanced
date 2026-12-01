@@ -107,7 +107,7 @@ def main():
         'docs/traffic-cycles.md': 'docs/traffic-cycles.md',
         'docs/cdn-replay-validation.md': 'docs/cdn-replay-validation.md',
         'docs/release-notes-v1.2.1.md': 'docs/release-notes-v1.2.1.md',
-        'docs/single-node-route-trial.md': 'docs/single-node-route-trial.md',
+        f'docs/release-notes-v{THEME_VERSION}.md': f'docs/release-notes-v{THEME_VERSION}.md',
         'docs/companion-validation.md': 'docs/companion-validation.md',
         'docs/helper.md': 'companion/helper/README.md',
         'companion/helper/README.md': 'companion/helper/README.md',

@@ -14,10 +14,27 @@ const AT = '2026-07-25T11:00:00.000Z'
 const NOW = Date.parse('2026-07-25T12:00:00.000Z')
 const VERSION = `${helperManifest.version}+git.${execFileSync('git', ['rev-parse', '--short', 'HEAD'], { encoding: 'utf8' }).trim()}`
 const BASE = fixtureV2(AT)
-async function fixture(page: Page, options: { guest?: boolean, single?: boolean, manual?: boolean, denied?: boolean, invalid?: boolean, narrow?: boolean } = {}) {
+async function fixture(page: Page, options: { guest?: boolean, single?: boolean, manual?: boolean, denied?: boolean, invalid?: boolean, narrow?: boolean, constructed?: 'same' | 'different' | 'partial' } = {}) {
   if (options.narrow)
     await page.setViewportSize({ width: 320, height: 844 })
   const latest = structuredClone(BASE)
+  if (options.constructed) {
+    // Explicit local UI mock exercises the real-helper display branch. These
+    // made-up hops are NEVER trial-node measurements or submitted to any Plugin.
+    latest.source = 'helper'
+    for (const protocol of ['udp', 'tcp'] as const) {
+      const asn = protocol === 'tcp' && options.constructed === 'different' ? 9808 : 10099
+      const target = '219.141.140.10'
+      Object.assign(latest.carriers.telecom[protocol], {
+        status: 'unknown',
+        reachedTarget: true,
+        hops: [{ ttl: 1, ips: [protocol === 'udp' ? '8.8.8.1' : '8.8.4.1'], asns: [asn], asnSource: 'team-cymru' }, { ttl: 2, ips: [], asns: [], asnSource: 'none' }, { ttl: 3, ips: [target], asns: [], asnSource: 'none' }],
+        asnLookup: { enabled: true, queries: 1, cacheHits: 0, failures: 2, queryFailures: 1, notQueried: 1, budgetExhausted: 1 },
+      })
+    }
+    if (options.constructed === 'partial')
+      Object.assign(latest.carriers.telecom.tcp, { status: 'probe-failed', hops: [], reachedTarget: false })
+  }
   if (options.single) {
     latest.protocols = ['tcp']
     for (const carrier of Object.keys(latest.carriers))
@@ -56,6 +73,23 @@ async function fixture(page: Page, options: { guest?: boolean, single?: boolean,
   return state
 }
 const node = (page: Page) => page.locator(`[data-route-node="${UUID}"]`)
+test('TQ TCP majority labels keep their original time', async ({ page }) => {
+  const settings = { returnRoutesVisible: true, returnRouteAutoEnabled: true, returnRouteCompanionEnabled: true, returnRouteTtlHours: 24 }
+  await installKomariFixture(page, { themeShort: 'Enhanced', hideEarth: true, loggedIn: true, themeSettings: settings })
+  const prior = '2026-07-12T11:00:00.000Z'
+  const carriers = {
+    telecom: { lastValid: { label: '10099 → 163', collectedAt: prior }, majority: false, observed: ['10099'] },
+    unicom: { lastValid: { label: '10099 → 4837', collectedAt: AT }, majority: true, observed: ['10099 → 4837'] },
+    mobile: { lastValid: null, majority: false, observed: ['10099 → 9929'] },
+  }
+  await page.route('**/api/enhanced-route-probe/v1/snapshot', route => route.fulfill({ json: { schema: 1, nodes: { [UUID]: { enabled: true, state: 'completed', latest: null, tq: { collectedAt: AT, carriers } } } } }))
+  await page.goto('/')
+  const telecom = node(page).locator('[data-return-carrier="telecom"]')
+  await expect(telecom).toHaveText('10099 → 163')
+  await expect(telecom).toHaveAttribute('title', /保留上次有效结果.*2026-07-12/)
+  await expect(node(page).locator('[data-return-carrier="unicom"]')).toHaveText('10099 → 4837')
+  await expect(node(page).locator('[data-return-carrier="mobile"]')).toHaveText('未知')
+})
 async function details(page: Page) {
   await page.getByRole('button', { name: 'Enhanced 管理', exact: true }).click()
   await page.locator('[data-optional-companion] > summary').click()
@@ -72,7 +106,7 @@ test('TCP/UDP disagreement is compact and explicit; administrator expands indepe
   await expect(telecom.locator('[data-protocol-trace]')).toHaveCount(2)
   await telecom.locator('[data-protocol-trace="tcp"] summary').click()
   await expect(telecom).toContainText('模拟 fixture')
-  await expect(telecom.locator('[data-protocol-trace="tcp"]')).toContainText('GIA 候选，未认证')
+  await expect(telecom.locator('[data-protocol-trace="tcp"]')).toContainText('CN2')
   await expect(telecom.locator('[data-protocol-trace="tcp"] table')).toContainText('59.43.2.1')
   await expect(telecom.locator('[data-protocol-trace="tcp"] [data-asn-lookup]')).toContainText('Team Cymru 未启用')
   await expect(node(page).getByLabel('手动精品标注，非自动认证')).toHaveCount(0)
@@ -85,7 +119,7 @@ test('Enhanced management exposes TCP/UDP source, collection time, hidden hops a
   const proof = page.getByRole('dialog').locator('[data-protocol-evidence]')
   await expect(proof).toBeVisible()
   await expect(proof.locator('[data-protocol-trace]')).toHaveCount(6)
-  await expect(proof.locator('[data-protocol-carrier="unicom"]')).toContainText('路径一致（非认证）')
+  await expect(proof.locator('[data-protocol-carrier="unicom"]')).toContainText('已观测骨干一致（非完整路径认证）')
   await expect(proof).toContainText('2026-07-25 11:00 UTC')
   const mobile = proof.locator('[data-protocol-carrier="mobile"] [data-protocol-trace="udp"]')
   await mobile.locator('summary').click()
@@ -98,7 +132,7 @@ test('TCP-only collection has no invented UDP result and GIA stays an unverified
   await expect(proof.locator('[data-protocol-trace="tcp"]')).toHaveCount(3)
   await expect(proof.locator('[data-protocol-trace="udp"]')).toHaveCount(0)
   await expect(node(page)).toHaveCount(0)
-  await expect(proof.locator('[data-protocol-carrier="telecom"]')).toContainText('GIA 候选，未认证')
+  await expect(proof.locator('[data-protocol-carrier="telecom"]')).toContainText('CN2')
   await expect(proof.locator('[data-protocol-carrier="mobile"]')).toContainText('仅 IP 前缀，非 ASN')
 })
 test('TCP permission failure is retained separately instead of promoting successful UDP', async ({ page }) => {
@@ -116,7 +150,7 @@ test('UUID manual override survives reload despite disagreeing TCP/UDP evidence'
   await page.reload()
   await expect(pill).toHaveText('我的 手动线路')
   const proof = await details(page)
-  await expect(proof.locator('[data-protocol-carrier="telecom"]')).toContainText('路径不同（未合并）')
+  await expect(proof.locator('[data-protocol-carrier="telecom"]')).toContainText('骨干分歧或目标不同（未合并）')
 })
 test('guest never fetches or renders private protocol evidence', async ({ page }) => {
   const state = await fixture(page, { guest: true })
@@ -136,6 +170,39 @@ test('invalid raw protocol payload is rejected before DOM rendering', async ({ p
   await expect(page.locator('[data-protocol-evidence]')).toHaveCount(0)
   expect(await page.evaluate(() => '__v2Pwned' in window)).toBe(false)
 })
+for (const constructed of ['same', 'different', 'partial'] as const) {
+  test(`constructed UI-only ${constructed}: retain qualified ASN evidence in the frozen three-column card`, async ({ page }, testInfo) => {
+    await fixture(page, { constructed, narrow: true })
+    const label = node(page).locator('[data-return-carrier="telecom"]')
+    await expect(label).toContainText('10099')
+    await expect(label).toContainText('部分观测')
+    if (constructed === 'different') {
+      await expect(label).toContainText('CMNET')
+      await expect(label).toContainText('协议分歧')
+    }
+    if (constructed === 'partial')
+      await expect(label).toContainText('仅 UDP 观测')
+    await expect(page.locator('html')).toHaveJSProperty('scrollWidth', 320)
+    const card = node(page).locator('[data-route-summary]')
+    await expect(card).toHaveCSS('display', 'grid')
+    const columns = await card.evaluate(el => getComputedStyle(el).gridTemplateColumns.split(' ').map(Number.parseFloat))
+    expect(columns).toHaveLength(3)
+    expect(Math.max(...columns) - Math.min(...columns)).toBeLessThan(1)
+    await page.screenshot({ path: testInfo.outputPath(`constructed-${constructed}-card.png`) })
+    const proof = await details(page)
+    const row = proof.locator('[data-protocol-carrier="telecom"] [data-protocol-trace="udp"]')
+    await row.locator('summary').click()
+    await expect(row.locator('[data-asn-lookup]')).toContainText('查询失败 1 / 未查询 1（预算用尽 1）')
+    await page.screenshot({ path: testInfo.outputPath(`constructed-${constructed}-evidence.png`) })
+  })
+}
+test('constructed helper-shaped evidence remains private from anonymous guests', async ({ page }) => {
+  const state = await fixture(page, { constructed: 'different', guest: true })
+  await expect(node(page)).toHaveCount(0)
+  expect(state.reads).toBe(0)
+  await expect(page.locator('body')).not.toContainText('10099')
+})
+
 test('320px dark mini card keeps three simple pills and scroll-contained protocol details', async ({ page }, testInfo) => {
   await fixture(page, { narrow: true })
   // Historical title retained; simulated/unconfirmed results now stay off cards.

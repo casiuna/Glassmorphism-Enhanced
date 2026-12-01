@@ -2,11 +2,11 @@
 
 Repository: https://github.com/casiuna/Glassmorphism-Enhanced
 
-**Current published version: v1.2.1**, manifest `1.2.1`, identity `Enhanced`, name `Glassmorphism Enhanced`. Its immutable release commit is `0332d5f7c73f7994ba21c01e4b739d04835120b1`. Clean-source gates, Actions and downloaded assets were verified; evidence is in `test-results/v121/official-release/`. This follow-up corrects documentation, dynamic workflow text and the existing Release's title/body only. It does not bump the version, replace assets or move the Tag. v1.2.0 remains at `f9cec36ca3d3373ba2e9edf2e0844d30dc66933d`. Frozen business code, production and the theme market remain untouched.
+See [Latest Release](https://github.com/casiuna/Glassmorphism-Enhanced/releases/latest) for live publication status. The historical v1.2.1 release remains pinned to `0332d5f7c73f7994ba21c01e4b739d04835120b1`. The theme identity remains `Enhanced`. Pre-release acceptance does not update a historical Tag, production or the theme market.
 
 **Publication authority and display:** future versions require separate owner approval and all release gates. The GitHub Release title is always the manifest-derived tag `vX.Y.Z`, without a repeated body heading. CI reads exactly `docs/release-notes-vX.Y.Z.md`, rejects missing/empty/version-mismatched notes and never falls back to a previous version. CI is the authoritative new-release build; never upload a dirty validation ZIP or relax the verifier. Documentation-only commits cannot authorize a new version, asset replacement, Tag movement, market update or production deployment.
 
-**Two public assets only:** one `komari-theme-Glassmorphism-build-<short-sha>.zip` (native root `komari-theme.json`, `preview.png`, `dist/`) and one `Glassmorphism-Enhanced-Full-<short-sha>.tar.gz` (one verified inner Full ZIP with installer/modules/docs/checksums/licenses). Do not attach the inner Full ZIP separately: the market updater relies on a single public ZIP. Theme `dist/BUILD.json`, module BUILD files and Full manifest must bind the same clean commit. After full local QA, run `python3 scripts/package-full.py` and `python3 tests/full/verify_delivery.py`; CI gates source/module safety, installer and `--packages-only` verification before publishing.
+**Exactly one public ZIP:** `Glassmorphism-Enhanced-vX.Y.Z.zip` is the native theme. Distribute the native plugin ZIPs and Helper inside the Components `.tar.gz`; the optional Full `.tar.gz` retains its installer and existing scope. Do not attach the inner ZIPs separately: the market updater relies on a single public ZIP. Theme `dist/BUILD.json`, Return Route module BUILD files and Full manifest bind the same clean commit. For local acceptance use a frozen dependency install, run the production build, `python3 scripts/package-full.py`, `python3 scripts/package-traffic-cycle.py`, and the delivery verifier after the tests. Compare SHA-256 across two independent clean builds with the same toolchain; publish only after separate approval.
 
 **Existing market entry:** do not open another new-theme issue. Any later market update requires separate authorization, an officially downloaded and verified asset, and the updater/normal PR flow for short `Enhanced`; never force-write the official market main. No market update is authorized in this acceptance stage.
 
@@ -18,7 +18,9 @@ All repository changes must target **`casiuna/Glassmorphism-Enhanced`** only. Up
 
 ## Independent version policy
 
-The independent version line began at **1.0.0**, released as Git tag / GitHub Release **v1.0.0**. The current published version is **1.2.1**; previous published versions remain preserved. `komari-theme.json.version` is the sole version source; do not add `package.json.version`. Theme and Full versions match; Plugin/Helper use their independent 0.3.0 version line plus the build commit suffix.
+The independent version line began at **1.0.0**. `komari-theme.json.version` is the Theme and Full version source; do not add `package.json.version`. Optional components use their own manifests and version numbers. Build provenance goes in metadata and checksums rather than version suffixes.
+
+Write the version's Markdown with the local version bump: describe user-visible changes, upgrades, tests and limitations without private identifiers or production evidence. Intermediate iterations go in the development log; only approved formal releases get a version-specific Release body and Tag. The maintainer reviews and pushes the public source; development does not require GitHub credentials.
 
 - Bugfix: `1.0.1`, `1.0.2`, `1.0.3`, …
 - Compatible feature: `1.1.0`, `1.2.0`, …

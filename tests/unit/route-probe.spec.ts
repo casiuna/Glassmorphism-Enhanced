@@ -70,7 +70,7 @@ for (const [status, label] of [
 }
 for (const [name, value] of [
   ['wrong schema', { schema: 2, nodes: {} }],
-  ['name as key', { schema: 1, nodes: { Wendy: {} } }],
+  ['name as key', { schema: 1, nodes: { Alpha: {} } }],
   ['malformed result', { schema: 1, nodes: { [UUID]: { enabled: true, state: 'completed', latest: {} } } }],
   ['unsupported source', snapshot('ok', 'unverified-claim')],
   ['unknown status', snapshot('pretend-ok')],

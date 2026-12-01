@@ -10,7 +10,7 @@ import { formatBytesWithConfig } from '@/utils/helper'
 const props = defineProps<{ node: NodeData }>()
 const app = useAppStore()
 const traffic = useNodeTraffic(() => props.node)
-const { resetDay, ready, snapshot, used, basis, up, down, percentage, remaining } = traffic
+const { resetDay, ready, snapshot, used, basis, up, down, percentage, remaining, label } = traffic
 const selectedDay = ref('')
 const busy = ref(false)
 const error = ref('')
@@ -26,7 +26,7 @@ async function save() {
   try {
     const data = await saveTrafficReset(props.node.uuid, selectedDay.value ? Number(selectedDay.value) : null, resetDay.value)
     app.publicSettings = data
-    notice.value = '已保存并读回；仅重新计算本节点，不清零累计计数器。'
+    notice.value = '已保存并读回；本节点从现在重新累计，不清零机器计数器。'
   }
   catch (cause) {
     error.value = cause instanceof Error ? cause.message : '保存失败，请重新加载'
@@ -59,10 +59,10 @@ async function save() {
       {{ dateTime(snapshot?.period.end) }}
     </td>
     <td class="px-2 py-3">
-      <span data-cycle-used :data-traffic-basis="basis" :data-traffic-used="ready ? used : null" :data-traffic-percentage="ready ? percentage : null" :data-traffic-remaining="remaining">{{ ready && used !== null ? formatBytesWithConfig(used, app.byteDecimals) : resetDay ? snapshot?.status === 'loading' || !snapshot ? '读取中' : '数据不足' : '未设置' }}</span>
+      <span data-cycle-used :data-traffic-basis="basis" :data-traffic-used="ready ? used : null" :data-traffic-percentage="ready ? percentage : null" :data-traffic-remaining="remaining">{{ ready && used !== null ? formatBytesWithConfig(used, app.byteDecimals) : resetDay ? label : '未设置' }}</span>
       <span v-if="ready" data-cycle-breakdown class="mt-1 block text-[10px] text-muted-foreground">↑ {{ formatBytesWithConfig(up ?? 0, app.byteDecimals) }} / ↓ {{ formatBytesWithConfig(down ?? 0, app.byteDecimals) }}</span>
       <span v-if="remaining !== null && percentage !== null" data-cycle-quota class="mt-1 block text-[10px] text-muted-foreground">剩余 {{ formatBytesWithConfig(remaining, app.byteDecimals) }} · {{ percentage.toFixed(1) }}%</span>
-      <span class="mt-1 block max-w-52 text-[10px] text-muted-foreground">{{ snapshot?.reason ?? '仅保留原始累计流量，不假定每月 1 日' }}</span>
+      <span :data-cycle-diagnostic="snapshot?.diagnostic" class="mt-1 block max-w-52 text-[10px] text-muted-foreground">{{ snapshot?.reason ?? '未设置时显示机器累计流量' }}</span>
     </td>
     <td class="min-w-32 px-2 py-3">
       <Button size="sm" :disabled="busy || !!app.trafficCycleConfig.error || selectedDay === (resetDay ? String(resetDay) : '')" :aria-label="`保存 ${node.name} 流量周期`" @click="save">

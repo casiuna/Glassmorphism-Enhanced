@@ -141,7 +141,7 @@ async function main() {
       assert.equal((await request(`${endpoint}/poll`, { token: 'invalid-fixture-token' }, false)).response.status, 401)
     })
     await check('isolated client identities; defaults dispatch nothing', async () => {
-      const created = await request('/api/admin/client/add', { name: 'Fixture Wendy' })
+      const created = await request('/api/admin/client/add', { name: 'Fixture Alpha' })
       const createdOther = await request('/api/admin/client/add', { name: 'Fixture Other' })
       client = created.payload?.data ?? created.payload
       other = createdOther.payload?.data ?? createdOther.payload
@@ -193,7 +193,7 @@ async function main() {
       assert(!JSON.stringify(snapshot).includes(client.token))
     })
     await check('rename preserves UUID cache without rerunning collection or changing tags', async () => {
-      await request(`/api/admin/client/${client.uuid}/edit`, { name: 'Renamed Fixture Wendy', tags: 'USER_KEEP;upstream:Fixture Other' })
+      await request(`/api/admin/client/${client.uuid}/edit`, { name: 'Renamed Fixture Alpha', tags: 'USER_KEEP;upstream:Fixture Other' })
       const run = runHelper()
       assert.equal(run.status, 0)
       assert.equal(run.stdout.trim(), 'completed')
@@ -220,7 +220,7 @@ async function main() {
     const node = page.locator(`[data-route-node="${client.uuid}"]`)
     await check('installed theme keeps fixture out of valid summary and marks authenticated diagnostics explicitly', async () => {
       await page.goto(origin)
-      await expect(page.getByRole('button', { name: '查看节点 Renamed Fixture Wendy 详情', exact: true })).toBeVisible()
+      await expect(page.getByRole('button', { name: '查看节点 Renamed Fixture Alpha 详情', exact: true })).toBeVisible()
       await expect(node).toHaveCount(0)
       await page.getByRole('button', { name: 'Enhanced 管理', exact: true }).click()
       await page.locator('[data-optional-companion] > summary').click()
@@ -276,7 +276,7 @@ async function main() {
       await expect(proof).toBeVisible()
       await expect(proof.locator('[data-protocol-trace]')).toHaveCount(6)
       await expect(proof).toContainText('模拟 fixture')
-      await expect(proof.locator('[data-protocol-carrier="telecom"]')).toContainText('TCP/UDP 路径不同（未合并）')
+      await expect(proof.locator('[data-protocol-carrier="telecom"]')).toContainText('TCP/UDP 骨干分歧或目标不同（未合并）')
     })
     await check('TTL expiration via browser clock; manual result does not expire', async () => {
       settings.returnRouteTtlHours = 1
@@ -318,6 +318,27 @@ async function main() {
       await login()
       assert.equal((await request(`${endpoint}/snapshot`)).payload.nodes[client.uuid].latest.source, 'fixture')
       assert.equal((await request(`${endpoint}/snapshot`)).payload.nodes[client.uuid].latest.schema, 2)
+    })
+    await check('new bounded ASN diagnostics persist in native private storage; malformed counters reject atomically', async () => {
+      await configure(client.uuid, false)
+      const before = (await request(`${endpoint}/checkpoint`)).payload.nodes[client.uuid]
+      const changed = structuredClone(before)
+      // Explicit synthetic metadata on an already marked fixture; not WHOIS
+      // activity or production evidence. This exercises native storage gates.
+      assert.equal(changed.latest.source, 'fixture')
+      changed.latest.carriers.telecom.udp.asnLookup = { enabled: true, queries: 1, cacheHits: 0, failures: 3, queryFailures: 1, notQueried: 2, budgetExhausted: 1 }
+      const accepted = await request(`${endpoint}/restore-node`, { uuid: client.uuid, node: changed })
+      assert.equal(accepted.response.status, 200)
+      assert.deepEqual((await request(`${endpoint}/snapshot`)).payload.nodes[client.uuid].latest, changed.latest)
+      const invalid = structuredClone(changed)
+      invalid.latest.carriers.telecom.udp.asnLookup.budgetExhausted = 81
+      assert.equal((await request(`${endpoint}/restore-node`, { uuid: client.uuid, node: invalid })).response.status, 400)
+      assert.deepEqual((await request(`${endpoint}/snapshot`)).payload.nodes[client.uuid].latest, changed.latest)
+      await stop(server)
+      startServer()
+      await ready('/api/version')
+      await login()
+      assert.deepEqual((await request(`${endpoint}/snapshot`)).payload.nodes[client.uuid].latest, changed.latest)
     })
     await check('per-node poll bursts are rate limited', async () => {
       const statuses = []

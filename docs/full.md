@@ -1,10 +1,12 @@
-# Glassmorphism Enhanced Full · v1.2.1 可选高级安装
+# Glassmorphism Enhanced Full · 可选高级安装
 
-> **当前正式版为 v1.2.1**，发行 Commit 为 `0332d5f7c73f7994ba21c01e4b739d04835120b1`。普通用户请先看 [原生主题 ZIP 安装](../README.md#普通主题安装推荐)：手动线路、标签、Ping、Transit、价格和流量周期不需要 Full、Plugin、Helper 或远程执行。以下只面向选择统一安装／备份／回滚工具的高级用户。
+v1.3.22 的 Full 只管理主题、Return Route Plugin `0.4.6` 和 Helper `0.4.2`。可选 Traffic Cycle Plugin `0.1.1` 通过原生插件管理单独安装，不由 Full 自动启用。见[流量周期指南](traffic-cycles.md)。历史 v1.2.1 文件名、版本及下载链接保持不变。
 
-可选下载：[Glassmorphism-Enhanced-Full-0332d5f.tar.gz](https://github.com/casiuna/Glassmorphism-Enhanced/releases/download/v1.2.1/Glassmorphism-Enhanced-Full-0332d5f.tar.gz)。Theme / Plugin / Helper 是 Full 内部模块；这不表示基础主题必须安装全部模块。**Full 内层 ZIP 不是 Komari 原生主题 ZIP，不能整体上传到主题管理器。** 统一版本／依赖／Commit／模块 SHA 见 `full-manifest.json`，文件校验见 `SHA256SUMS`。支持的隔离集成目标为 Komari **1.6.0**；1.6.1 和真实公网自动探测生产闭环未验收。
+> 当前发行附件以 [GitHub Releases](https://github.com/casiuna/Glassmorphism-Enhanced/releases/latest) 为准。普通用户请先看 [原生主题 ZIP 安装](../README.md#普通主题安装推荐)：手动线路、标签、Ping、Transit 和价格不需要 Full、Plugin、Helper 或远程执行。独立流量周期插件可以单独安装。以下只面向选择统一安装／备份／回滚工具的高级用户。
 
-正式 Theme / Full 为 **1.2.1**，主题 `short` 为 **Enhanced**；Plugin / Helper 为 **0.3.0+git.0332d5f**。产品版本源仍是 `komari-theme.json.version`，组件版本来自各自 manifest，由 Full matrix 校验。历史 v1.2.0 使用 0.2 系列，仅在处理该旧版本升级／回滚时适用，不是当前版本。
+历史 v1.2.1 下载：[Glassmorphism-Enhanced-Full-0332d5f.tar.gz](https://github.com/casiuna/Glassmorphism-Enhanced/releases/download/v1.2.1/Glassmorphism-Enhanced-Full-0332d5f.tar.gz)。Theme / Plugin / Helper 是 Full 内部模块；基础主题不必安装全部模块。**不要将 Full 外层归档作为原生主题上传。** 统一版本／依赖／Commit／模块 SHA 见 `full-manifest.json`，文件校验见 `SHA256SUMS`。支持的隔离集成目标为 Komari **1.6.0**；1.6.1 和真实公网自动探测生产闭环未验收。
+
+产品版本源仍是 `komari-theme.json.version`，主题 `short` 为 **Enhanced**；组件版本来自各自 manifest，由 Full matrix 校验。历史 v1.2.1 的 Plugin / Helper 为 **0.3.0+git.0332d5f**，历史 v1.2.0 使用 0.2 系列；仅在处理对应旧版本升级／回滚时适用。
 
 **文档勘误边界**：本页是主分支持续维护的修订说明。v1.2.1 Tag 和发布包不会被改写，包内旧的「v1.2.0 稳定单包」「尚未发布」等文案仍属于发行时的历史文件；请使用本页，不要据此重新下载或替换正式资产。
 

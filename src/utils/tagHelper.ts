@@ -279,12 +279,28 @@ export function getExpireText(expiredAt: string | number | undefined, lang: 'zh-
 }
 
 /**
- * 解析带颜色的标签
- * @param tag 标签字符串，支持格式 "文本<颜色>"
- * @returns 解析后的标签对象
+ * 厂商标签：`BandwagonHost<厂商>` 默认香槟金；`BandwagonHost<厂商:blue>` 或 `<厂商:#c9a25c>` 指定颜色。
+ * 关键字：厂商 / 厂家 / 服务商 / 商家 / provider / isp（不区分大小写）。
  */
-export function parseTagWithColor(tag: string): { text: string, color: TagColor | null } {
+const TAG_PROVIDER_SUFFIX_REGEX = /<\s*(?:厂商|厂家|服务商|商家|provider|isp)\s*(?:[:：]\s*(#[0-9a-f]{6}|[a-z]+)\s*)?>$/i
+/**
+ * 解析带颜色的标签
+ * @param tag 标签字符串，支持格式 "文本<颜色>"，以及厂商标签 "文本<厂商>" / "文本<厂商:颜色>"
+ * @returns 解析后的标签对象；`provider` 表示厂商标签；`color` 为 null 表示未指定颜色
+ */
+export function parseTagWithColor(tag: string): { text: string, color: TagColor | null, provider?: true, hex?: string } {
   const normalizedTag = tag.trim()
+  const providerMatch = normalizedTag.match(TAG_PROVIDER_SUFFIX_REGEX)
+  if (providerMatch) {
+    const text = normalizedTag.replace(TAG_PROVIDER_SUFFIX_REGEX, '').trim()
+    const requested = providerMatch[1]?.toLowerCase()
+    if (requested?.startsWith('#'))
+      return { text, color: null, provider: true, hex: requested }
+    if (requested && (TAG_COLORS as readonly string[]).includes(requested))
+      return { text, color: requested as TagColor, provider: true }
+    // No (or unknown) color: the theme renders its champagne-gold provider style.
+    return { text, color: null, provider: true }
+  }
   const colorMatch = normalizedTag.match(TAG_COLOR_SUFFIX_REGEX)
   if (colorMatch && colorMatch[1]) {
     const colorCandidate = colorMatch[1].toLowerCase()
@@ -310,20 +326,22 @@ export function getTagColorHex(color: TagColor): string {
  * @param tags 标签字符串，用分号分隔
  * @returns 标签数组
  */
-export function parseTags(tags: string | undefined): Array<{ text: string, color: TagColor, hex: string }> {
+export function parseTags(tags: string | undefined): Array<{ text: string, color: TagColor, hex: string, explicit: boolean, provider: boolean }> {
   if (!tags || tags.trim() === '')
     return []
 
   const tagList = tags.split(';').map(tag => tag.trim()).filter(Boolean)
 
   return tagList.map((tag, index) => {
-    const { text, color } = parseTagWithColor(tag)
+    const { text, color, provider, hex } = parseTagWithColor(tag)
     const defaultColor = TAG_COLORS[index % TAG_COLORS.length] ?? 'blue'
     const resolvedColor = color ?? defaultColor
     return {
       text,
       color: resolvedColor,
-      hex: getTagColorHex(resolvedColor),
+      hex: hex ?? getTagColorHex(resolvedColor),
+      explicit: color !== null || hex !== undefined,
+      provider: provider === true,
     }
   })
 }

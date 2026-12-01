@@ -20,7 +20,7 @@ test('native manifest and manager use one ordered category definition', () => {
   }
   for (const key of ['returnRoutesVisible', 'returnRouteAutoEnabled', 'returnRouteCompanionEnabled', 'returnRouteTtlHours', 'returnRouteConfig', 'transitCarrierPingEnabled', 'transitCarrierPingRules'])
     expect(settingGroup(key)).toBe('routes')
-  expect(THEME_FIELDS.filter(f => settingGroup(f.key) === 'appearance').every(f => /^(?:themeMode|glass|colorVision|disablePageAnimation|background|lightBackground|darkBackground)/.test(f.key))).toBe(true)
+  expect(THEME_FIELDS.filter(f => settingGroup(f.key) === 'appearance').every(f => /^(?:themeMode|glass|colorVision|disablePageAnimation|routeDotOffset|pingDotOffset|background|lightBackground|darkBackground)/.test(f.key))).toBe(true)
 })
 test('theme-only manual edit preserves other UUIDs and unchanged timestamps, with no plugin fields', () => {
   const raw = JSON.stringify({ version: 1, nodes: { [A]: { manual: { telecom: { label: 'CN2', updatedAt: AT } }, auto: {} }, [B]: { manual: { mobile: { label: 'KEEP', updatedAt: null } }, auto: {} } } })

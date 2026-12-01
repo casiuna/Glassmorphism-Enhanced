@@ -1,0 +1,16 @@
+{
+  "name": "Enhanced Traffic Cycle",
+  "short": "enhanced-traffic-cycle",
+  "description": "Small per-node monthly counters from Komari latest cumulative traffic. No history queries, Agent changes, or additional service.",
+  "author": "casiuna",
+  "version": "0.1.1",
+  "komari": "1.6.0",
+  "entry": "script.js",
+  "permissions": {
+    "node": true,
+    "allowRoutes": true,
+    "allowSystemRPC": true,
+    "maxHTTPBodyBytes": 1024,
+    "timeout": 10
+  }
+}

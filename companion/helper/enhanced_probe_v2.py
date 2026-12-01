@@ -155,6 +155,75 @@ def parse_trace(text, target, enricher, deadline, prefix_hints=False):
     return sorted(rows.values(), key=lambda r: r['ttl']), bool(reached), False
 
 
+def enrich_paths(paths, enricher, deadline, prefix_hints=False):
+    """One bounded batch, no prefix-to-ASN guesses. Paths are never combined.
+
+    Consume valid cache first. Round-robin one candidate per carrier/protocol,
+    prioritizing shared responders and the edges of visible transit sections.
+    Query ownership is counted once globally; every path retains its own gaps.
+    """
+    owners, outcomes, candidates = {}, {}, {}
+    frequency = {}
+    for row in paths:
+        ips = list(dict.fromkeys(ip for hop in row['hops'] if not hop['asns'] for ip in hop['ips'] if public_ip(ip)))
+        candidates[id(row)] = ips
+        for ip in ips:
+            frequency[ip] = frequency.get(ip, 0) + 1
+    for row in paths:
+        ips = candidates[id(row)]
+        transit = [ip for ip in ips if ip != row['_target']]
+        edges = {ip: rank for rank, ip in enumerate(dict.fromkeys(transit[:1] + transit[-1:] + transit[len(transit)//2:len(transit)//2+1]))}
+        candidates[id(row)] = sorted(ips, key=lambda ip: (ip == row['_target'], -frequency[ip], edges.get(ip, 3), ips.index(ip)))
+        if enricher.enabled:
+            for ip in ips:
+                saved = enricher.cache.get(ip)
+                if ip not in outcomes and saved and saved['expires'] > enricher.clock():
+                    outcomes[ip] = (list(saved['asns']), 'cache' if saved['asns'] else 'negative-cache')
+    # Interleave carriers before the other protocol, instead of exhausting one
+    # carrier's pair first. Reused IPs cost no additional external query.
+    order = sorted(paths, key=lambda r: (PROTOCOLS.index(r['protocol']), CARRIERS.index(r['_carrier'])))
+    while enricher.enabled:
+        progressed = False
+        for row in order:
+            pending = [ip for ip in candidates[id(row)] if ip not in outcomes]
+            if not pending:
+                continue
+            progressed = True
+            ip = pending[0]
+            if enricher.queries >= 8:
+                outcomes[ip] = ([], 'budget')
+            elif time.monotonic() >= deadline:
+                outcomes[ip] = ([], 'deadline')
+            else:
+                values = enricher.lookup(ip, deadline)
+                owners[ip] = id(row)
+                outcomes[ip] = (values, 'queried' if values else 'failed')
+        if not progressed:
+            break
+    for row in paths:
+        ips = candidates[id(row)]
+        counts = {'enabled': enricher.enabled, 'queries': 0, 'cacheHits': 0, 'failures': 0}
+        if enricher.enabled:
+            failed = sum(outcomes[ip][1] in ('failed', 'negative-cache') for ip in ips)
+            unqueried = sum(outcomes[ip][1] in ('budget', 'deadline') for ip in ips)
+            counts.update(queries=sum(owners.get(ip) == id(row) for ip in ips), cacheHits=sum(outcomes[ip][1] in ('cache', 'negative-cache') or (bool(outcomes[ip][0]) and owners.get(ip) != id(row)) for ip in ips), failures=failed+unqueried, queryFailures=failed, notQueried=unqueried, budgetExhausted=sum(outcomes[ip][1] == 'budget' for ip in ips))
+        for hop in row['hops']:
+            if not hop['asns']:
+                hop['asns'] = list(dict.fromkeys(asn for ip in hop['ips'] for asn in outcomes.get(ip, ([], 'disabled'))[0]))
+                if len(hop['asns']) > 4:
+                    row.update(hops=[], reachedTarget=False, status='output-limit')
+                    break
+                hop['asnSource'] = 'team-cymru' if hop['asns'] else 'none'
+            if prefix_hints and not hop['asns']:
+                hints = sorted({hint for ip in hop['ips'] for prefix, hint in HINTS if ip.startswith(prefix)})
+                if hints:
+                    hop['prefixHints'] = hints
+        if row['status'] == 'ok' and (not row['reachedTarget'] or not any(h['asns'] for h in row['hops'])):
+            row['status'] = 'unknown'
+        row['asnLookup'] = counts
+        del row['_carrier'], row['_target']
+
+
 def collect(uuid, city, protocols, targets, runner, fixture_dir=None, enricher=None, prefix_hints=False, deadline=None):
     if city not in targets or not isinstance(protocols, list) or not 1 <= len(protocols) <= 2 or any(p not in PROTOCOLS for p in protocols) or len(set(protocols)) != len(protocols):
         raise ValueError('fixed city/protocol selection required')
@@ -166,7 +235,6 @@ def collect(uuid, city, protocols, targets, runner, fixture_dir=None, enricher=N
     for carrier, target in zip(CARRIERS, targets[city]):
         carriers[carrier] = {}
         for protocol in protocols:
-            counts = (enricher.queries, enricher.cache_hits, enricher.failures)
             if fixture_dir:
                 path = Path(fixture_dir, f'{city}-{carrier}-{protocol}.txt')
                 if protocol == 'udp' and not path.exists():
@@ -175,16 +243,15 @@ def collect(uuid, city, protocols, targets, runner, fixture_dir=None, enricher=N
                     raise ValueError('bounded local fixture required')
                 text, status = path.read_text(), 'ok'
             else:
-                remaining = deadline - time.monotonic()
+                remaining = deadline - (16 if enricher.enabled else 0) - time.monotonic()
                 text, status = runner(target, protocol=protocol, timeout=min(25, max(0, remaining))) if remaining > 0 else ('', 'timeout')
             if len(text.encode()) > 65536:
                 text, status = '', 'output-limit'
-            hops, reached, overflow = parse_trace(text, target, enricher, deadline, prefix_hints)
+            hops, reached, overflow = parse_trace(text, target, AsnEnricher(), deadline, False)
             if overflow:
                 status = 'output-limit'
-            if status == 'ok' and (not reached or not any(h['asns'] for h in hops)):
-                status = 'unknown'
-            carriers[carrier][protocol] = {'protocol': protocol, 'family': 4, 'direction': 'node-to-cn', 'target': f'{city}-{carrier}', 'collectedAt': stamp(), 'status': status, 'reachedTarget': reached, 'hops': hops, 'asnLookup': {'enabled': enricher.enabled, 'queries': enricher.queries-counts[0], 'cacheHits': enricher.cache_hits-counts[1], 'failures': enricher.failures-counts[2]}}
+            carriers[carrier][protocol] = {'protocol': protocol, 'family': 4, 'direction': 'node-to-cn', 'target': f'{city}-{carrier}', 'collectedAt': stamp(), 'status': status, 'reachedTarget': reached, 'hops': hops, '_carrier': carrier, '_target': target}
+    enrich_paths([row for values in carriers.values() for row in values.values()], enricher, deadline, prefix_hints)
     result = {'schema': 2, 'uuid': uuid, 'city': city, 'protocols': list(protocols), 'source': 'fixture' if fixture_dir else 'helper', 'collectedAt': stamp(), 'carriers': carriers}
     # Preserve the 16 KiB native plugin permission. Oversize evidence is a
     # visible per-protocol failure, never silently truncated into a valid path.
@@ -328,7 +395,7 @@ def resolve_cdn(profile, resolver=None):
     return cdn_dns(rows, profile)
 
 
-def cdn_result(config, dns, records, collected_at, source, origin, row_times=None, enricher=None):
+def cdn_result(config, dns, records, collected_at, source, origin, row_times=None, enricher=None, deadline=None):
     profile = cdn_profiles(config.get('cdnTargets', {}))[CDN_ID]
     if len(records) != 6 or source not in ('helper', 'replay'):
         raise ValueError('complete recorded batch required')
@@ -344,13 +411,11 @@ def cdn_result(config, dns, records, collected_at, source, origin, row_times=Non
         target = dns[carrier]['selectedIPv4']
         if record['target'] != target or record['hostname'] != profile[carrier]['hostname'] or record['port'] != profile[carrier][protocol + 'Port'] or len(text.encode()) > 65536 or hashlib.sha256(text.encode()).hexdigest() != record['rawSha256']:
             raise ValueError('capture target/port/hash mismatch')
-        before = (enrich.queries, enrich.cache_hits, enrich.failures)
-        hops, reached, overflow = parse_trace(text, target, enrich, time.monotonic() + 16, False)
+        hops, reached, overflow = parse_trace(text, target, AsnEnricher(), time.monotonic(), False)
         status = 'output-limit' if overflow else record['executionStatus']
-        if status == 'ok' and (not reached or not any(h['asns'] for h in hops)):
-            status = 'unknown'
-        carriers.setdefault(carrier, {})[protocol] = {'protocol': protocol, 'family': 4, 'direction': 'node-to-cn', 'target': f'{CDN_ID}-{carrier}', 'collectedAt': row_times[carrier][protocol] if row_times else record['finishedAt'], 'status': status, 'reachedTarget': reached, 'hops': hops, 'asnLookup': {'enabled': enrich.enabled, 'queries': enrich.queries-before[0], 'cacheHits': enrich.cache_hits-before[1], 'failures': enrich.failures-before[2]}}
+        carriers.setdefault(carrier, {})[protocol] = {'protocol': protocol, 'family': 4, 'direction': 'node-to-cn', 'target': f'{CDN_ID}-{carrier}', 'collectedAt': row_times[carrier][protocol] if row_times else record['finishedAt'], 'status': status, 'reachedTarget': reached, 'hops': hops, '_carrier': carrier, '_target': target}
         captures.setdefault(carrier, {})[protocol] = {'port': record['port'], 'exitCode': record['exitCode'], 'executionStatus': record['executionStatus'], 'rawSha256': record['rawSha256']}
+    enrich_paths([row for values in carriers.values() for row in values.values()], enrich, deadline if deadline is not None else time.monotonic() + 16, False)
     value = {'schema': 3, 'uuid': config['uuid'], 'city': CDN_ID, 'source': source, 'protocols': list(PROTOCOLS), 'collectedAt': collected_at, 'targetBinding': cdn_binding(profile), 'dns': dns, 'captures': captures, 'captureOrigin': origin, 'carriers': carriers}
     if len(json.dumps(value).encode()) > 14000:
         raise ValueError('CDN envelope exceeds native bounded transport; evidence not truncated')
@@ -389,15 +454,18 @@ def run_cdn_job(config, job, runner, private_reader):
     if job['leaseUntil'] <= time.time()*1000 or (config.get('cymruEnabled') and config.get('cymruConsent') is not True):
         raise ValueError('expired lease or missing local ASN consent')
     with runtime(config['tokenFile'], private_reader, os.environ.get('STATE_DIRECTORY')) as state:
+        deadline = time.monotonic() + max(0, min(164, (job['leaseUntil'] - time.time()*1000)/1000 - 16))
         dns = resolve_cdn(profile)
         records = []
-        deadline = time.monotonic() + max(0, min(164, (job['leaseUntil'] - time.time()*1000)/1000 - 16))
+        enabled = config.get('cymruEnabled') is True and config.get('cymruConsent') is True
+        trace_deadline = deadline - (16 if enabled else 0)
         pins = frozenset(row['selectedIPv4'] for row in dns.values())
         for carrier in CARRIERS:
             for protocol in PROTOCOLS:
                 target, port = dns[carrier]['selectedIPv4'], profile[carrier][protocol + 'Port']
-                text, status, code = runner(target, protocol=protocol, timeout=max(0, min(25, deadline-time.monotonic())), cdn_pins=pins, port=port)
+                remaining = trace_deadline-time.monotonic()
+                text, status, code = runner(target, protocol=protocol, timeout=min(25, remaining), cdn_pins=pins, port=port) if remaining > 0 else ('', 'timeout', None)
                 records.append({'carrier': carrier, 'protocol': protocol, 'hostname': profile[carrier]['hostname'], 'target': target, 'port': port, 'stdoutStderrCombined': text, 'rawSha256': hashlib.sha256(text.encode()).hexdigest(), 'executionStatus': status, 'exitCode': code, 'finishedAt': stamp()})
         now = stamp()
-        enrich = AsnEnricher(enabled=config.get('cymruEnabled') is True and config.get('cymruConsent') is True, cache=state['cache'])
-        return cdn_result(config, dns, records, now, 'helper', {'uuid': config['uuid'], 'city': CDN_ID, 'collectedAt': now}, enricher=enrich)
+        enrich = AsnEnricher(enabled=enabled, cache=state['cache'])
+        return cdn_result(config, dns, records, now, 'helper', {'uuid': config['uuid'], 'city': CDN_ID, 'collectedAt': now}, enricher=enrich, deadline=deadline)

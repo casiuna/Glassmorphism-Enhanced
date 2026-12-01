@@ -27,7 +27,7 @@ Theme 1.2.1、Plugin 0.3.0、Helper 0.3.0 已随 v1.2.1 正式发行；这不表
 
 schema3 在独立TCP/UDP跳表之外保留：`targetBinding`、每运营商DNS答案与解析时间、固定选中IP、每协议目的端口/命令退出码/执行状态/原文SHA256，以及原始采集UUID、实验ID、时间。未知线路不等于命令失败；退出0不等于到达，更不等于ASN分类成功。
 
-本次输入是 `test-results/v121/nerwen-real-trial/hubei-cdn-v1/` 六份真实原文。原始采集时间2026-11-13 03:07–03:08 UTC不能改成导入时间。Helper通过显式本地 `--once --replay-dir` 重新解析并校验，输出 `source: "replay"`，不是fixture也不是新网络探测。重放目录必须owner-only且无符号链接；原文hash、解析跳表、到达、状态、ASN统计和逐协议采集时间必须与原记录相符。
+本次输入是 `test-results/v121/trial-node-real-trial/hubei-cdn-v1/` 六份真实原文。原始采集时间2026-11-13 03:07–03:08 UTC不能改成导入时间。Helper通过显式本地 `--once --replay-dir` 重新解析并校验，输出 `source: "replay"`，不是fixture也不是新网络探测。重放目录必须owner-only且无符号链接；原文hash、解析跳表、到达、状态、ASN统计和逐协议采集时间必须与原记录相符。
 
 `--replay-dir` 仅允许本地literal loopback配置、一次性执行、不能混用fixture；不解析DNS、不执行traceroute、不查询ASN、不发送Agent请求。示意：
 

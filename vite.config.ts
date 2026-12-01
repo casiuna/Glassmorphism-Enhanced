@@ -1,8 +1,9 @@
+import type { Buffer } from 'node:buffer'
 import type { Plugin } from 'vite'
 import { execSync } from 'node:child_process'
-import { existsSync, readFileSync } from 'node:fs'
+import { createWriteStream, existsSync, readdirSync, readFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { resolve } from 'node:path'
+import { join, resolve } from 'node:path'
 import process from 'node:process'
 import { fileURLToPath, URL } from 'node:url'
 import tailwindcss from '@tailwindcss/vite'
@@ -12,7 +13,6 @@ import { defineConfig } from 'vite'
 import vueDevTools from 'vite-plugin-vue-devtools'
 
 const require = createRequire(import.meta.url)
-const fs = require('node:fs')
 const archiver = require('archiver')
 
 interface ThemeManifest {
@@ -82,8 +82,8 @@ function komariThemeZip(): Plugin {
         return
       }
 
-      const output = fs.createWriteStream(outputPath)
-      const archive = archiver('zip', { zlib: { level: 9 } })
+      const output = createWriteStream(outputPath)
+      const archive = archiver('zip', { forceLocalTime: false, zlib: { level: 9 } })
 
       return new Promise((resolve, reject) => {
         output.on('close', () => {
@@ -99,16 +99,33 @@ function komariThemeZip(): Plugin {
 
         archive.pipe(output)
 
-        archive.append(`${JSON.stringify(themeManifest, null, 2)}\n`, { name: 'komari-theme.json' })
+        // Stable member order, UTC timestamp and permissions; no filesystem mtime in the ZIP.
+        const date = new Date('2026-01-01T00:00:00Z')
+        const append = (name: string, data: Buffer | string) => archive.append(data, { name, date, mode: 0o644 })
+        const appendDirectory = (dir: string, prefix: string) => {
+          const entries = readdirSync(dir, { withFileTypes: true }).sort((a, b) => a.name < b.name ? -1 : a.name > b.name ? 1 : 0)
+          for (const entry of entries) {
+            const file = join(dir, entry.name)
+            const member = `${prefix}/${entry.name}`
+            if (entry.isDirectory())
+              appendDirectory(file, member)
+            else if (entry.isFile())
+              append(member, readFileSync(file))
+            else
+              throw new Error(`Unexpected theme build entry: ${member}`)
+          }
+        }
+        append('komari-theme.json', `${JSON.stringify(themeManifest, null, 2)}\n`)
 
         if (existsSync(previewPath)) {
-          archive.file(previewPath, { name: 'preview.png' })
+          const preview = readFileSync(previewPath)
+          append('preview.png', preview)
           if (manifestPreviewName !== 'preview.png') {
-            archive.file(previewPath, { name: manifestPreviewName })
+            append(manifestPreviewName, preview)
           }
         }
 
-        archive.directory(distDir, 'dist')
+        appendDirectory(distDir, 'dist')
 
         archive.finalize()
       })

@@ -79,8 +79,12 @@ def main():
             assert bundle.artifact(kind) == Path(records[kind]['path']).read_bytes()
         assert bundle.read('licenses/transit-MIT.txt') == transit
         assert bundle.read('LICENSE') == (ROOT / 'LICENSE').read_bytes()
+        # The plugin adds a copyright holder without removing or editing the
+        # complete upstream MIT notice. Require both exact license texts.
+        plugin_notice = (ROOT / 'companion/enhanced-route-probe/LICENSE').read_bytes()
+        assert plugin_notice == transit.replace(b'MIT License\n\n', b'MIT License\n\nCopyright (c) 2026 casiuna\n', 1)
         with zipfile.ZipFile(io.BytesIO(bundle.artifact('plugin'))) as plugin:
-            assert plugin.read('LICENSE') == transit
+            assert plugin.read('LICENSE') == plugin_notice
         assert helper_members(bundle.artifact('helper'))['LICENSE'] == transit
         inspect = subprocess.run([sys.executable, str(directory / 'manage.py'), 'inspect'], cwd=directory,
                                  text=True, capture_output=True, check=True, env=__import__('os').environ | {'PYTHONDONTWRITEBYTECODE': '1'})

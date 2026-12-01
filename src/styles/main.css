@@ -492,3 +492,102 @@ header {
     background-color: rgb(20 20 35 / 0.86) !important;
   }
 }
+
+/* ── Return-route liveliness (card + detail) ─────────────────────────────
+   Compositor-only (transform / opacity) so long node grids stay smooth.
+   Carrier dots breathe with a soft ripple; premium crowns bob with a warm glow. */
+.route-dot-live {
+  position: relative;
+  animation: route-dot-breathe 2.4s ease-in-out infinite;
+  animation-delay: var(--route-dot-delay, 0s);
+}
+
+.route-dot-live::after {
+  content: '';
+  position: absolute;
+  inset: 0;
+  border-radius: 9999px;
+  background: inherit;
+  animation: route-dot-ripple 2.4s ease-out infinite;
+  animation-delay: var(--route-dot-delay, 0s);
+}
+
+@keyframes route-dot-breathe {
+  0%,
+  100% {
+    opacity: 0.65;
+    transform: scale(0.9);
+  }
+  50% {
+    opacity: 1;
+    transform: scale(1.15);
+  }
+}
+
+@keyframes route-dot-ripple {
+  0% {
+    opacity: 0.6;
+    transform: scale(1);
+  }
+  70%,
+  100% {
+    opacity: 0;
+    transform: scale(2.8);
+  }
+}
+
+.route-crown-live {
+  animation: route-crown-shimmer 2.8s ease-in-out infinite;
+  animation-delay: var(--route-dot-delay, 0s);
+}
+
+/* A soft, slow golden glint — no movement, no halo. */
+@keyframes route-crown-shimmer {
+  0%,
+  100% {
+    opacity: 0.8;
+    filter: drop-shadow(0 0 0 rgb(251 191 36 / 0));
+  }
+  50% {
+    opacity: 1;
+    filter: drop-shadow(0 0 1.5px rgb(251 191 36 / 0.55));
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .route-dot-live,
+  .route-dot-live::after,
+  .route-crown-live {
+    animation: none;
+  }
+}
+
+/* ── Tone pills (IP score / IP type) ────────────────────────────────────────
+   One hue per pill via --tone. Dark theme shows the exact tone; light theme
+   deepens only the text so pale tones (#4ade80, #fbbf24…) stay legible. */
+.tone-pill {
+  color: var(--tone);
+  background-color: color-mix(in srgb, var(--tone) 14%, transparent);
+  border-color: color-mix(in srgb, var(--tone) 42%, transparent);
+}
+
+:where(html:not(.dark)) .tone-pill {
+  color: color-mix(in oklab, var(--tone) 62%, #1a1a1a);
+  background-color: color-mix(in srgb, var(--tone) 16%, transparent);
+  border-color: color-mix(in srgb, var(--tone) 50%, transparent);
+}
+
+/* ── Provider tag: champagne gold ───────────────────────────────────────────
+   Light: deep brown-gold text on a pale champagne wash. Dark: soft champagne
+   text on a muted gold wash. Never the saturated "bright gold". */
+.provider-gold {
+  color: #7a5a24;
+  background-color: rgb(201 166 107 / 0.16);
+  border-color: rgb(166 128 64 / 0.45);
+}
+
+.dark .provider-gold {
+  color: #e3c891;
+  background-color: rgb(201 166 107 / 0.13);
+  border-color: rgb(201 166 107 / 0.38);
+}

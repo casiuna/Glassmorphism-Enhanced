@@ -2,12 +2,12 @@
 
 基于 [Komari](https://github.com/komari-monitor/komari) 的第三方监控主题。保留毛玻璃设计，重点展示节点状态、流量和中国联通／电信／移动三网延迟。
 
-[![Release](https://img.shields.io/badge/Release-v1.2.1-10b981)](https://github.com/casiuna/Glassmorphism-Enhanced/releases/tag/v1.2.1)
+[![Release](https://img.shields.io/github/v/release/casiuna/Glassmorphism-Enhanced?color=10b981)](https://github.com/casiuna/Glassmorphism-Enhanced/releases/latest)
 [![License](https://img.shields.io/badge/License-MIT-blue)](LICENSE)
 
-> **[v1.2.1 发行版本](https://github.com/casiuna/Glassmorphism-Enhanced/releases/tag/v1.2.1)**：统一顶部标签的居中、尺寸和截断；线路摘要采用**红／蓝／绿三列等宽、组内居中**，只显示圆点和完整名称，不显示运营商前缀、不省略截断；Enhanced 设置合并为五个一级分类；新增按节点 UUID 保存的**独立流量重置日**。发行附件与发布状态以该 GitHub Release 为准；[v1.2.0](https://github.com/casiuna/Glassmorphism-Enhanced/releases/tag/v1.2.0) 保留不变。
+> **v1.3.22**：新版节点卡片、IP 质量与类型、三网／中转／服务延迟，以及可选的回程识别和独立流量周期。参阅 [v1.3.22 发布说明](docs/release-notes-v1.3.22.md)和 [v1.3 逐版开发记录](docs/development-notes-v1.3.md)。正式下载状态以 [GitHub Releases](https://github.com/casiuna/Glassmorphism-Enhanced/releases) 为准。
 >
-> **前台卡片不显示重置日、周期日期或倒计时**，不增加流量区域高度。周期详情和逐台保存仅在后台「节点与卡片 → 流量周期」。没有设置重置日或历史不足时，不用累计量冒充周期配额，也不伪造 0 GB。
+> **前台卡片不显示重置日、周期日期或倒计时**，不增加流量区域高度。周期详情和逐台保存仅在后台「节点与卡片 → 流量周期」。未配置节点继续显示机器累计，不把机器累计冒充周期用量。
 >
 > v1.2.0 引入的顶部自定义标签和三网回程继续保留。原生 tags、ASN/upstream 和拓扑元数据不改写；手动线路优先，自动探测默认关闭，自动详细结果仅管理员可见。浏览器不会执行 traceroute、SSH 或远程 Shell。
 >
@@ -27,16 +27,18 @@
 
 ## 普通主题安装（推荐）
 
-1. 下载 [v1.2.1 原生主题 ZIP](https://github.com/casiuna/Glassmorphism-Enhanced/releases/download/v1.2.1/komari-theme-Glassmorphism-build-0332d5f.zip)，不要下载 GitHub 的 Source code ZIP。
+1. 从 [GitHub Releases](https://github.com/casiuna/Glassmorphism-Enhanced/releases/latest) 下载原生主题 ZIP（v1.3.22 文件名为 `Glassmorphism-Enhanced-v1.3.22.zip`），不要下载 GitHub 的 Source code ZIP。
 2. 在 **Komari 1.6.0 后台 → 主题管理**上传 ZIP，启用 **Enhanced**，刷新主页即可。它是预构建静态主题，不需要额外运行 Node.js、Bun、Python 或开发服务器；监控与 Ping 仍使用你已有的 Komari / Agent。
 3. 管理员登录后，点击页头「Enhanced 管理 → 03 · 线路与延迟」，选择节点并填写联通／电信／移动三个名称；手动线路**无需 Plugin、Helper 或远控**。开关、TTL、三网 Ping 和 Transit 同属03；原JSON和可选采集诊断默认折叠，使用同一托管配置。主题自带兼容后台可桥接管理页，服务器内置 `/admin/theme_managed` 仍是原生编辑器，不由主题接管。依赖审计见 [后台与伴生组件说明](docs/settings-companion-audit.md)。
-4. 如需周期配额，在「节点与卡片 → 流量周期」为每台节点选择重置日并逐台保存，无需填写 JSON 或修改 Agent。
+4. **如需周期配额**，从配套组件包解出 `enhanced-traffic-cycle-0.1.1.zip`，在原生「插件管理」上传并启用；在「Enhanced 管理 → 节点与卡片 → 流量周期」为各节点选择每月 1–31 日并保存。仅需要原生监控或手动线路时不必安装插件。无需填写 JSON 或修改 Agent。
 
 五个一级分类为：**基础与首页、节点与卡片、线路与延迟、外观与背景、高级设置**。分类调整不删除原字段、默认值、未知设置或其他节点配置。
 
 ### 从旧 Enhanced 升级
 
 先备份托管主题设置和旧 ZIP，再在主题管理器上传新 ZIP，保持 `short: Enhanced`，不要先删除旧主题。v1.2.0 / v1.1.1 的既有配置沿同一身份保留。v1.2.0 原 [Release](https://github.com/casiuna/Glassmorphism-Enhanced/releases/tag/v1.2.0) 保留用于历史下载和恢复。
+
+若已使用流量周期插件，另备份 `data/plugin-data/enhanced-traffic-cycle/counters-v1.json` 和旧插件 ZIP。**原位上传新版插件，不要卸载**；确认原累计和设置仍在，再上传主题。新版会让所有已有重置日的节点开始累计（首次从当前读数起，不补账）。回退时先停用该插件、保留当前状态文件，再原位恢复上一对 ZIP 并重新启用；只有状态已丢失或异常时才考虑恢复备份。详见 [独立流量周期](docs/traffic-cycles.md)。
 
 ### 可选高级安装
 
@@ -61,9 +63,9 @@ Relay 需要三网探测任务和探测目标节点的链路任务。**字段顺
 
 周期配置按 UUID 持久化在 Komari 托管主题设置中，不存 tags，也不只存浏览器。以 `Asia/Shanghai` 00:00:00 计算左闭右开区间 `[开始, 下次重置)`；改名或修改某一节点重置日不改变其他节点。
 
-卡片和列表使用 Komari 原生 `traffic.up` / `traffic.down` 的可求和、重启/回绕安全增量计算周期用量，沿用 `traffic_limit_type`。`net_total_up` / `net_total_down`、历史记录、累计图表和原有统计不清零、不删除。**这不是服务商账单核对工具**。
+从 v1.3.0 起，配套插件定期读取 Agent 的 `net_total_up` / `net_total_down`，将差值记入该节点当前周期，沿用 `traffic_limit_type`。首次启用从当前读数开始，不补算以前的流量；关闭浏览器或重启 Komari 不会重置已经持久化的累计。到期仅归零插件里的周期用量，不修改原生累计、指标或历史图表。
 
-未配置节点显示累计流量且不假定每月 1 日；配置后若缺起点、历史明显中断、采样过期或聚合精度不足，显示「数据不足」，不生成虚假周期余额。服务端必须保留覆盖完整周期的小时或更细历史；增加保留范围也不能恢复已删除的历史。设置步骤、兼容性和限制见 [独立流量周期](docs/traffic-cycles.md)。
+未配置节点不建账；已配置但插件不可用时，不生成虚假周期余额。**流量统计只供日常估算**：Agent 离线、累计读数重置和采样边界可能造成少量误差，不保证与 VPS 服务商账单一致。不依赖完整周期历史。设置步骤、兼容性和限制见 [独立流量周期](docs/traffic-cycles.md)。
 
 ## 开发
 
@@ -83,5 +85,8 @@ bun run build
 ## 来源与许可
 
 基于 [Komari Glassmorphism](https://github.com/sanrokamlan-prog/komari-theme-Glassmorphism)，三网功能参考 [Glassmorphism Three-Network](https://github.com/vlongx/komari-theme-Glassmorphism-three-network)。保留原始作者 Tokinx、上游维护者 sanrokamlan 的署名与历史，其他第三方声明见 [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+- **小葵 · Claude Code**：功能开发、测试与版本文档。
+- **Hermes Agent · OpenAI Codex**：代码复核、发布验收与仓库维护。
 
 本项目采用 [MIT License](LICENSE)。

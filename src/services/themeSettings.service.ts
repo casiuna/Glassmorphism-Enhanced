@@ -3,6 +3,7 @@ import type { NodeReturnRoutes } from '@/utils/returnRoutes'
 import type { PublicInfo } from '@/utils/rpc'
 import { requirePermission } from '@/services/auth.service'
 import { requestManager } from '@/services/request.service'
+import { refreshTrafficCycles } from '@/services/trafficCycle.service'
 import { getSharedApi } from '@/utils/api'
 import { stableValue } from '@/utils/enhancedManagement'
 import { manualRouteConfig } from '@/utils/manualRouteSettings'
@@ -72,7 +73,7 @@ export async function saveManagedSettings(expected: Record<string, unknown>, pat
   })
 }
 export async function saveTrafficReset(uuid: string, resetDay: number | null, expectedResetDay: number | undefined): Promise<PublicInfo> {
-  return write((before) => {
+  const saved = await write((before) => {
     const parsed = parseTrafficCycleConfig(before[TRAFFIC_CONFIG_KEY])
     if (parsed.error)
       throw new Error(parsed.error)
@@ -80,6 +81,8 @@ export async function saveTrafficReset(uuid: string, resetDay: number | null, ex
       throw new Error('该节点的重置日已被其他操作修改；本次未覆盖')
     return { ...before, [TRAFFIC_CONFIG_KEY]: changeTrafficReset(before[TRAFFIC_CONFIG_KEY], uuid, resetDay) }
   })
+  await refreshTrafficCycles(true)
+  return saved
 }
 
 export async function saveManualRoutes(uuid: string, values: Record<ReturnCarrier, string>, expectedNode: NodeReturnRoutes | undefined): Promise<PublicInfo> {

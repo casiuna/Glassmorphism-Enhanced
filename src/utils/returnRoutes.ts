@@ -26,7 +26,9 @@ export interface NodeReturnRoutes {
 export interface ReturnRouteDocument { version: 1, nodes: Record<string, NodeReturnRoutes> }
 export interface ReturnRouteConfig { document: ReturnRouteDocument, error: string | null, migrated: boolean }
 export interface ReturnRouteDisplay {
+  tq?: true
   protocolState?: 'single' | 'same' | 'different' | 'partial'
+  hasBackboneEvidence?: boolean
   carrier: ReturnCarrier
   label: string
   status: 'manual' | 'fresh-auto' | 'unknown' | 'expired' | 'not-detected' | 'failed'
@@ -172,6 +174,6 @@ export function resolveReturnRoutes(document: ReturnRouteDocument, uuid: string,
     if (observed.status && PROBE_ERRORS[observed.status])
       return { ...base, label: PROBE_ERRORS[observed.status]!, status: 'failed', source, at: observed.collectedAt, detail: '采集失败，不以历史记录或 Ping RTT 冒充当前线路' }
     const classified = classifyReturnRoute(carrier, observed.hops, observed.reachedTarget)
-    return { ...base, label: classified.label, status: classified.confidence === 'uncertain' || observed.status === 'unknown' ? 'unknown' : 'fresh-auto', source, at: observed.collectedAt, detail: `${observed.target} · ${classified.evidence} · ${classified.confidence}；非运营商产品保证` }
+    return { ...base, hasBackboneEvidence: classified.backbone.length > 0, label: classified.label, status: classified.coverage !== 'supported' || observed.status === 'unknown' ? 'unknown' : 'fresh-auto', source, at: observed.collectedAt, detail: `${observed.target} · ${classified.evidence} · ${classified.confidence}；非运营商产品保证` }
   })
 }

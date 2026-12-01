@@ -9,7 +9,7 @@ from pathlib import Path, PurePosixPath
 from .safety import Refused
 
 PLUGIN_FILES = {'komari-plugin.json', 'script.js', 'protocol.cjs', 'storage.cjs', 'request-limits.cjs', 'LICENSE', 'BUILD.json'}
-HELPER_FILES = {'enhanced_route_helper.py', 'enhanced_probe_v2.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE', 'BUILD.json'}
+HELPER_FILES = {'enhanced_route_helper.py', 'enhanced_probe_v2.py', 'enhanced_probe_tq.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE', 'BUILD.json'}
 PERMISSIONS = {'node': True, 'allowRoutes': True, 'maxHTTPBodyBytes': 16384, 'timeout': 10}
 THEME_SHORT = 'Enhanced'
 RELEASE_CHANNEL = 'stable'
@@ -59,7 +59,10 @@ def helper_members(data):
             if not item.isfile() or len(path.parts) != 2 or item.size > 1048576 or path.parts[1] not in HELPER_FILES or path.parts[1] in result:
                 raise Refused('unsafe-helper-archive')
             result[path.parts[1]] = archive.extractfile(item).read()
-    if set(result) != HELPER_FILES or json.loads(result['helper.example.json']).get('enabled') is not False:
+    required = HELPER_FILES
+    if 'helper-version.json' in result and re.fullmatch(r'0\.[23]\.[01](?:[-+].+)?', json.loads(result['helper-version.json']).get('version', '')):
+        required = HELPER_FILES - {'enhanced_probe_tq.py'}
+    if set(result) != required or json.loads(result['helper.example.json']).get('enabled') is not False:
         raise Refused('incomplete-or-enabled-helper-package')
     return result
 

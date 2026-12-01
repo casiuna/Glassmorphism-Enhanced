@@ -1,10 +1,12 @@
 import type { ManagementDraft, ProbePolicy } from '@/utils/enhancedManagement'
+import type { PublicIpProfile } from '@/utils/routeProbePublic'
 import type { ProbeSnapshot } from '@/utils/routeProbeSnapshot'
 import type { PublicInfo } from '@/utils/rpc'
 import { requirePermission } from '@/services/auth.service'
 import { requestManager } from '@/services/request.service'
 import { getSharedApi } from '@/utils/api'
 import { managementChanges, parseProbePolicy, PROBE_SHORT, stableValue, THEME_SHORT } from '@/utils/enhancedManagement'
+import { mergeIpProfileTags } from '@/utils/nodeIpProfile'
 import { parseProbeSnapshot } from '@/utils/routeProbeSnapshot'
 import { getSharedRpc } from '@/utils/rpc'
 
@@ -19,7 +21,10 @@ export interface EnhancedManagementState {
   policy: ProbePolicy | null
   snapshot: ProbeSnapshot
   health: PluginHealth | null
+  /** Blocks editing: policy, health or version problems. */
   error: string | null
+  /** Informational: probe results unreadable or partly skipped; editing stays available. */
+  warning: string | null
 }
 const ROOT = '/api/enhanced-route-probe/v1'
 let saving = false
@@ -46,30 +51,59 @@ async function fetchState(signal?: AbortSignal): Promise<EnhancedManagementState
     getSharedApi().getThemes(signal),
   ])
   const plugin = (plugins ?? []).find(p => p.short === PROBE_SHORT) ?? null
-  const state: EnhancedManagementState = { public: publicInfo, komariVersion: version.version, themeVersion: (themes ?? []).find(t => t.short === THEME_SHORT)?.version ?? null, plugin, config: null, policy: null, snapshot: { nodes: {} }, health: null, error: null }
+  const state: EnhancedManagementState = { public: publicInfo, komariVersion: version.version, themeVersion: (themes ?? []).find(t => t.short === THEME_SHORT)?.version ?? null, plugin, config: null, policy: null, snapshot: { nodes: {} }, health: null, error: null, warning: null }
   if (!plugin)
     return state
   const config = await rpc.getClient().call<{ data: Record<string, unknown> }>('admin:getPluginConfiguration', { short: PROBE_SHORT }, signal)
   state.config = config.data
+  // Three separate stages so one failure is named precisely and only real blockers lock the panel.
   try {
     state.policy = parseProbePolicy(config.data)
-    if (plugin.running) {
-      const [health, raw] = await Promise.all([resource('health', signal), resource('snapshot', signal)])
-      const h = health as PluginHealth
-      if (h.schema !== 1 || h.version !== plugin.version || !['healthy', 'unavailable'].includes(h.storage))
-        throw new Error('插件版本或健康协议不一致')
-      state.health = h
-      state.snapshot = parseProbeSnapshot(raw)
-    }
+  }
+  catch (cause) {
+    state.error = `插件策略无效：${cause instanceof Error ? cause.message : '无法解析'}。请到官方后台检查回程插件的节点策略 JSON；未改动任何配置。`
+    return state
+  }
+  if (!plugin.running)
+    return state
+  try {
+    const h = await resource('health', signal) as PluginHealth
+    if (h.schema !== 1 || h.version !== plugin.version || !['healthy', 'unavailable'].includes(h.storage))
+      throw new Error('version')
+    state.health = h
   }
   catch {
-    state.error = '插件策略/存储/协议异常；不会把不可用状态当作已检测。请检查版本或官方后台配置。'
+    state.error = '插件健康检查失败：插件未运行、版本与后台不一致或协议不兼容。请检查插件版本；未改动任何配置。'
+    return state
+  }
+  try {
+    state.snapshot = parseProbeSnapshot(await resource('snapshot', signal), { isolate: true })
+    const skipped = state.snapshot.invalid?.length ?? 0
+    if (skipped)
+      state.warning = `有 ${skipped} 个节点的探测结果格式无法识别，已跳过显示（不当作已检测）；不影响修改设置。`
+  }
+  catch {
+    // Probe evidence is display-only here; it must never lock policy or theme edits.
+    state.snapshot = { nodes: {} }
+    state.warning = '探测结果暂时无法读取，已按「未检测」处理，不当作已检测；不影响修改设置。'
   }
   return state
 }
 export async function loadEnhancedManagement(): Promise<EnhancedManagementState> {
   await authorize()
   return requestManager.run('enhanced:management:load', signal => fetchState(signal), { retryAttempts: 0 })
+}
+export async function enqueueTqProbe(uuid: string): Promise<void> {
+  await authorize()
+  const response = await fetch(`${ROOT}/enqueue`, {
+    method: 'POST',
+    credentials: 'same-origin',
+    redirect: 'error',
+    headers: { 'X-Enhanced-Route': '1', 'Content-Type': 'application/json' },
+    body: JSON.stringify({ uuid, city: 'tq-tcp' }),
+  })
+  if (!response.ok || (await response.json()).queued !== true)
+    throw new Error('无法排队探测；请检查节点授权或稍后重试')
 }
 export function managementFingerprint(state: EnhancedManagementState): string {
   return stableValue({ theme: state.public.theme, settings: state.public.theme_settings, version: state.themeVersion, plugin: state.plugin, config: state.config })
@@ -144,4 +178,42 @@ export async function enableEnhancedPlugin(): Promise<EnhancedManagementState> {
   if (!result.plugin?.running || !result.health)
     throw new Error('插件启用后仍未通过健康读取，请检查官方后台')
   return result
+}
+
+// ── IP profile → native node tags (administrator action) ────────────────────────────────
+const CLIENT_UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
+
+async function readClientTags(uuid: string, signal?: AbortSignal): Promise<string> {
+  const response = await fetch(`/api/admin/client/${encodeURIComponent(uuid)}`, { credentials: 'same-origin', signal, redirect: 'error' })
+  if (!response.ok)
+    throw new Error('无法读取该节点当前标签；未写入')
+  const body = await response.json() as { data?: { tags?: unknown }, tags?: unknown }
+  const client = body?.data ?? body
+  const tags = client?.tags
+  if (tags !== undefined && tags !== null && typeof tags !== 'string')
+    throw new Error('节点标签格式无法识别；未写入')
+  return typeof tags === 'string' ? tags : ''
+}
+
+/**
+ * Writes the automatic IP score/type into the node's own Komari tags, so visitors see it under
+ * Komari's native visibility (hidden nodes stay hidden). Reads fresh tags first, replaces only
+ * IP score/type tags, writes with the logged-in administrator's session and verifies by readback.
+ */
+export async function syncIpProfileTags(uuid: string, ip: Pick<PublicIpProfile, 'score' | 'origin'>): Promise<{ before: string, after: string, changed: boolean }> {
+  await authorize()
+  if (!CLIENT_UUID.test(uuid))
+    throw new Error('节点 UUID 无效；未写入')
+  if (ip.score === null && (ip.origin === null || ip.origin === 'unknown'))
+    throw new Error('该节点没有可写入的 IP 分数或类型')
+  return requestManager.run(`enhanced:ip-tags:${uuid}`, async (signal) => {
+    const before = await readClientTags(uuid, signal)
+    const after = mergeIpProfileTags(before, ip.score, ip.origin)
+    if (after === before)
+      return { before, after, changed: false }
+    await getSharedRpc().getClient().call('admin:editClient', { uuid, tags: after }, signal)
+    if (await readClientTags(uuid, signal) !== after)
+      throw new Error('写入后读回的标签不一致；请到官方后台核对该节点标签')
+    return { before, after, changed: true }
+  }, { retryAttempts: 0 })
 }

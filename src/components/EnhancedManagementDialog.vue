@@ -8,7 +8,9 @@ import { Button } from '@/components/ui/button'
 import { Input } from '@/components/ui/input'
 import { useEnhancedManagement } from '@/composables/useEnhancedManagement'
 import { useAppStore } from '@/stores/app'
+import { TQ_CITY, TQ_PERIOD } from '@/utils/enhancedManagement'
 import { RETURN_CARRIERS } from '@/utils/returnRouteClassification'
+import { ipNetworkLabel } from '@/utils/routeProbePublic'
 import { ENHANCED_SETTINGS_GROUPS } from '@/utils/themeSettings'
 import pluginManifest from '../../companion/enhanced-route-probe/komari-plugin.json'
 import helperManifest from '../../companion/helper/helper-version.json'
@@ -28,7 +30,8 @@ function moveTab(event: KeyboardEvent, index: number) {
 }
 const manager = useEnhancedManagement(() => props.open && activeGroup.value === 'routes' && advancedOpen.value)
 const app = useAppStore()
-const { state, selected, draft, busy, dirty, confirmed, error, notice, choices, selectedProbe, presence, command, lastResult, refresh, save, enable } = manager
+const { state, selected, draft, busy, dirty, confirmed, error, notice, choices, selectedProbe, presence, command, lastResult, refresh, save, enable, allowedTq, enqueue, ipProfile, ipConfirmed, ipStatusText, syncIpTags } = manager
+const ipTypeText = (origin: string | null) => origin === 'native' ? '原生' : origin === 'registered-elsewhere' ? '广播（注册地与使用地不同）' : origin === 'unknown' ? '无法判断（数据缺失或冲突）' : '—'
 const labels = { telecom: '电信', unicom: '联通', mobile: '移动' }
 const productVersion = __BUILD_VERSION__
 const commit = __BUILD_GIT_HASH__
@@ -103,6 +106,9 @@ const commit = __BUILD_GIT_HASH__
               <p v-if="state.error" role="alert" class="text-destructive">
                 {{ state.error }}
               </p>
+              <p v-else-if="state.warning" role="status" data-management-warning class="text-amber-600 dark:text-amber-300">
+                {{ state.warning }}
+              </p>
               <div v-if="!state.plugin" class="space-y-2 rounded-md border border-border/60 p-3">
                 <p>可选 Plugin 未安装，手动线路仍可在上方正常保存与显示。只有需要实验性自动链路时，才在管理员本机用同构建 Full 包检查，默认先 dry-run：</p>
                 <code class="block whitespace-pre-wrap break-all">python3 manage.py install --panel 'HTTPS-TEST-PANEL' --username ADMIN</code>
@@ -139,6 +145,25 @@ const commit = __BUILD_GIT_HASH__
                     <p v-if="Object.values(draft.manual).some(Boolean)">
                       存在手动覆盖；manual 优先于有效自动结果。
                     </p>
+                    <div class="space-y-1 rounded-md border border-border/50 p-2" data-ip-profile-manager>
+                      <p class="font-medium">
+                        IP 质量与类型（Net.Coffee 自动）
+                      </p>
+                      <p class="text-muted-foreground">
+                        {{ ipStatusText }}
+                      </p>
+                      <p v-if="ipProfile" class="break-words">
+                        分数 {{ ipProfile.score ?? '—' }} · 类型 {{ ipTypeText(ipProfile.origin) }} · 网络 {{ ipNetworkLabel(ipProfile) ?? '—' }}<template v-if="ipProfile.asn || ipProfile.isp">
+                          · {{ [ipProfile.asn ? `AS${ipProfile.asn}` : '', ipProfile.isp ?? ''].filter(Boolean).join(' ') }}
+                        </template> · 查询于 {{ ipProfile.fetchedAt.slice(0, 16).replace('T', ' ') }} UTC
+                      </p>
+                      <template v-if="ipProfile">
+                        <label class="flex items-start gap-2"><input v-model="ipConfirmed" type="checkbox" aria-label="确认写入 IP 标签"><span>确认把上面的分数/类型写入该节点 Komari 标签：只替换 IP 分数与类型标签，其他标签保留；访客按 Komari 原生可见性看到。</span></label>
+                        <Button type="button" variant="outline" :disabled="busy || !ipConfirmed" data-ip-tags-sync @click="syncIpTags">
+                          写入节点标签
+                        </Button>
+                      </template>
+                    </div>
                     <details>
                       <summary class="cursor-pointer font-medium">
                         安装 / 重新接入指引（必须在该测试节点执行）
@@ -160,9 +185,10 @@ const commit = __BUILD_GIT_HASH__
                       </legend>
                       <label class="flex items-start gap-2"><input v-model="draft.globalEnabled" type="checkbox" aria-label="允许全局自动采集"><span>允许全局自动采集（默认关闭；仍须逐节点授权）</span></label>
                       <label class="flex items-start gap-2"><input v-model="draft.nodeEnabled" type="checkbox" aria-label="授权当前节点采集"><span>仅授权当前 UUID 的采集策略</span></label>
-                      <label class="block space-y-1"><span>国内固定目标地区</span><select v-model="draft.city" aria-label="回程城市" class="w-full rounded-md border border-border bg-background p-2"><option value="beijing">北京</option><option value="shanghai">上海</option><option value="guangzhou">广州</option><option value="hubei">湖北</option><option value="hubei-cdn">湖北 CDN（需双端白名单）</option></select></label>
-                      <label class="block space-y-1"><span>周期（分钟，60–10080）</span><Input v-model.number="draft.periodMinutes" type="number" min="60" max="10080" aria-label="回程周期分钟" /></label>
-                      <label class="flex items-start gap-2"><input v-model="draft.displayEnabled" type="checkbox" aria-label="显示并消费回程结果"><span>统一打开线路显示 / 自动消费 / 插件连接（仍仅管理员读取自动结果）</span></label>
+                      <label class="block space-y-1"><span>国内固定目标地区</span><select v-model="draft.city" aria-label="回程城市" class="w-full rounded-md border border-border bg-background p-2" @change="draft.periodMinutes = draft.city === TQ_CITY ? TQ_PERIOD : Math.min(draft.periodMinutes, 10080)"><option :value="TQ_CITY">TQ 三网 TCP</option><option value="beijing">北京</option><option value="shanghai">上海</option><option value="guangzhou">广州</option><option value="hubei">湖北</option><option value="hubei-cdn">湖北 CDN（需双端白名单）</option></select></label>
+                      <label class="block space-y-1"><span>周期（分钟，TQ 默认 14 天）</span><Input v-model.number="draft.periodMinutes" type="number" min="60" :max="draft.city === TQ_CITY ? TQ_PERIOD : 10080" aria-label="回程周期分钟" /></label>
+                      <label class="flex items-start gap-2"><input v-model="draft.displayEnabled" type="checkbox" aria-label="显示并消费回程结果"><span>统一打开线路显示 / 自动消费 / 插件连接（访客只看到 Komari 对其公开的节点的线路名与 IP 分数/类型）</span></label>
+                      <label class="flex items-start gap-2"><input v-model="draft.ipProfile" type="checkbox" :disabled="draft.city !== TQ_CITY" aria-label="探测 IP 质量与类型" data-ip-profile-toggle><span>探测 IP 质量与类型（随同一轮 TQ 探测，默认 ip.net.coffee；需 Helper 0.4.1+）</span></label>
                       <label class="block space-y-1"><span>结果 TTL（小时，1–168）</span><Input v-model.number="draft.ttlHours" type="number" min="1" max="168" aria-label="回程 TTL 小时" /></label>
                       <label v-for="carrier in RETURN_CARRIERS" :key="carrier" class="block space-y-1"><span>{{ labels[carrier] }}手动覆盖（留空使用自动 / 未检测）</span><Input v-model="draft.manual[carrier]" maxlength="80" :aria-label="`${labels[carrier]}手动覆盖`" /></label>
                     </fieldset>
@@ -173,6 +199,9 @@ const commit = __BUILD_GIT_HASH__
                     <div class="flex flex-wrap gap-2">
                       <Button type="submit" :disabled="busy || !confirmed || !state.plugin.running || !!state.error">
                         保存当前节点及显示设置
+                      </Button>
+                      <Button v-if="allowedTq" type="button" variant="outline" :disabled="busy || dirty || !confirmed || !state.plugin.running || !!state.error" @click="enqueue">
+                        手动排队采集当前节点
                       </Button>
                       <Button v-if="!state.plugin.running" type="button" variant="outline" :disabled="busy || !confirmed" @click="enable">
                         批准并启用插件服务

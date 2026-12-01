@@ -10,11 +10,13 @@ export function useNodeTraffic(node: MaybeRefOrGetter<NodeData | undefined>) {
   const app = useAppStore()
   const snapshot = shallowRef<TrafficCycleSnapshot | null>(null)
   let release: (() => void) | undefined
-  const resetDay = computed(() => app.trafficCycleConfig.document.nodes[toValue(node)?.uuid ?? '']?.resetDay)
-  watch([() => toValue(node)?.uuid, resetDay, () => app.privateFeaturesAllowed], ([uuid, day]) => {
+  const uuid = computed(() => toValue(node)?.uuid)
+  const resetDay = computed(() => app.trafficCycleConfig.document.nodes[uuid.value ?? '']?.resetDay)
+  const configError = computed(() => app.trafficCycleConfig.error)
+  watch([uuid, resetDay, configError, () => app.privateFeaturesAllowed], ([uuid, day, error]) => {
     release?.()
     snapshot.value = null
-    if (uuid && day && !app.trafficCycleConfig.error) {
+    if (uuid && day && !error) {
       const subscription = subscribeTrafficCycle(uuid, day)
       release = subscription.release
       snapshot.value = subscription.snapshot.value
@@ -29,10 +31,18 @@ export function useNodeTraffic(node: MaybeRefOrGetter<NodeData | undefined>) {
     }
   }, { immediate: true })
   onScopeDispose(() => release?.())
-  const accounting = computed(() => trafficAccounting(toValue(node), resetDay.value, snapshot.value, app.trafficCycleConfig.error))
+  const accounting = computed(() => trafficAccounting(toValue(node), resetDay.value, snapshot.value, configError.value))
   return {
     resetDay,
+
     snapshot,
+    detail: computed(() => configError.value ?? snapshot.value?.reason ?? '未设置独立计费周期'),
+    machineUp: computed(() => accounting.value.machineUp),
+    machineDown: computed(() => accounting.value.machineDown),
+    directionUp: computed(() => accounting.value.directionUp),
+    directionDown: computed(() => accounting.value.directionDown),
+    directionBasis: computed(() => accounting.value.directionBasis),
+    directionLabel: computed(() => accounting.value.directionLabel),
     configured: computed(() => accounting.value.configured),
     ready: computed(() => accounting.value.ready),
     available: computed(() => accounting.value.available),

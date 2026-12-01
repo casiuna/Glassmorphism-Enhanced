@@ -106,7 +106,7 @@ test('manual UUID configuration survives reload and a node rename', async ({ pag
   await installKomariFixture(page, {
     hideEarth: true,
     loggedIn: true,
-    firstNodeName: 'Renamed Wendy',
+    firstNodeName: 'Renamed Alpha',
     themeSettings: { returnRoutesVisible: true, returnRouteAutoEnabled: true, returnRouteConfig: manualConfig('唯一手动线路', true) },
   })
   await page.goto('/')
@@ -117,7 +117,7 @@ test('manual UUID configuration survives reload and a node rename', async ({ pag
   await expect(route.locator('[data-route-details]')).toBeVisible()
   await expect(route.locator('time[datetime]')).toHaveCount(1)
   await expect(route.locator('time[datetime]')).toHaveAttribute('datetime', new Date(AT).toISOString())
-  await expect(page.getByRole('button', { name: '查看节点 Renamed Wendy 详情', exact: true })).toBeVisible()
+  await expect(page.getByRole('button', { name: '查看节点 Renamed Alpha 详情', exact: true })).toBeVisible()
   await page.reload()
   await expect(route).toContainText('唯一手动线路')
   await page.goto(`/instance/${UUID}`)

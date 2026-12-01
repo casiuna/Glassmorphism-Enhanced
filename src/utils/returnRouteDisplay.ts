@@ -10,19 +10,25 @@ const INVALID_ROUTE_STATE = /(?:^|[\s/])(?:unknown|expired|failed|timeout)(?:$|[
 export function summaryReturnRoutes(entries: ReturnRouteDisplay[], allowAutomatic: boolean): ReturnRouteDisplay[] {
   return (['unicom', 'telecom', 'mobile'] as const).flatMap((carrier) => {
     const entry = entries.find(value => value.carrier === carrier)
+    if (entry?.tq && entry.source === 'auto')
+      return allowAutomatic ? [entry] : []
     if (!entry || !entry.label.trim() || NO_CURRENT_ROUTE.test(entry.label.trim()) || INVALID_ROUTE_STATE.test(entry.label.trim()) || entry.source === 'fixture')
       return []
     if (entry.status === 'manual' && entry.source === 'manual')
       return [entry]
-    if (entry.protocolState === 'different' || entry.protocolState === 'partial')
-      return []
-    if (allowAutomatic && entry.status === 'fresh-auto' && entry.source === 'auto')
+    // Unknown without ASN evidence stays hidden. Partial/disagreeing evidence
+    // is useful, but only with its qualified label and existing admin gate.
+    if (allowAutomatic && entry.source === 'auto' && ((entry.status === 'fresh-auto' && !entry.protocolState) || ((entry.status === 'fresh-auto' || entry.status === 'unknown') && entry.hasBackboneEvidence)))
       return [entry]
     return []
   })
 }
 
 export function compactReturnRoute(entry: ReturnRouteDisplay): string {
+  if (entry.tq)
+    return entry.label
+  if (entry.hasBackboneEvidence && (entry.status === 'unknown' || entry.protocolState))
+    return entry.label
   if (entry.status === 'not-detected')
     return '未测'
   if (entry.status === 'expired')
@@ -48,9 +54,11 @@ export function compactReturnRoute(entry: ReturnRouteDisplay): string {
     return label === '未知' ? '未知' : `${label.split(QUALIFICATION)[0]!.replaceAll(' ', '').replace('10099/CUG', '10099')}?`
   return label.replaceAll(' ', '').replaceAll('-', '').replace('CN2GT', 'CN2').replace('CTGNETGIA', 'CTGGIA').replace('CMIN2', 'CMI2').replace('10099/CUG', '10099')
 }
-export function premiumManualRoute(entry: ReturnRouteDisplay): boolean {
-  return entry.source === 'manual' && PREMIUM.test(entry.label.replaceAll(' ', '').replaceAll('-', '').toUpperCase())
+/** Exact premium route names get a crown on the card; qualified or uncertain labels (e.g. "CN2GIA?") do not. */
+export function premiumRoute(entry: ReturnRouteDisplay): boolean {
+  return PREMIUM.test(entry.label.replaceAll(' ', '').replaceAll('-', '').toUpperCase())
 }
+
 export function returnRouteTime(at: string | null): string {
   const time = at ? Date.parse(at) : Number.NaN
   return Number.isFinite(time) ? `${new Date(time).toISOString().slice(0, 16).replace('T', ' ')} UTC` : '时间未提供'

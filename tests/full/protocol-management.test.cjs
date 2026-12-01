@@ -31,7 +31,7 @@ test('registration rejects arbitrary version strings and malformed identities be
   const c = coordinator()
   for (const version of ['<script>', 'x'.repeat(200), {}, null])
     assert.throws(() => c.register(UUID, version))
-  assert.throws(() => c.register('Wendy', '0.2.0'))
+  assert.throws(() => c.register('Alpha', '0.2.0'))
   assert.deepEqual(c.nodes, {})
 })
 test('legacy schema-1 checkpoints still load without a helper version', () => {

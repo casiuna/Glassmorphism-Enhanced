@@ -28,10 +28,10 @@ for (const width of [1440, 320]) {
   for (const size of ['mini', 'compact'] as const) {
     for (const dark of [false, true]) {
       for (const [scenario, labels] of Object.entries(PREVIEW_SCENARIOS) as Array<[string, Record<string, string>]>) {
-        test(`equal thirds ${scenario}/${width}/${size}/${dark ? 'dark' : 'light'} centers each dot-name group without wrapping`, async ({ page }) => {
+        test(`equal thirds ${scenario}/${width}/${size}/${dark ? 'dark' : 'light'} centers and keeps each route name readable`, async ({ page }) => {
           await page.setViewportSize({ width, height: 1000 })
           const manual = Object.fromEntries(Object.entries(labels).map(([carrier, label]) => [carrier, { label, updatedAt: AT }]))
-          await installKomariFixture(page, { hideEarth: true, dark, nodeCardSize: size, themeSettings: { returnRoutesVisible: true, returnRouteConfig: JSON.stringify({ version: 1, nodes: { [UUID]: { manual } } }) } })
+          await installKomariFixture(page, { hideEarth: true, dark, nodeCardSize: size, themeSettings: { returnRoutesVisible: true, routeDotOffset: 0, returnRouteConfig: JSON.stringify({ version: 1, nodes: { [UUID]: { manual } } }) } })
           await page.goto('/')
           const card = page.getByRole('button', { name: '查看节点 主控-洛杉矶 详情', exact: true })
           const line = card.locator('[data-route-summary]')
@@ -45,7 +45,10 @@ for (const width of [1440, 320]) {
           expect(grid.maxWidthDelta).toBeLessThanOrEqual(0.1)
           expect(grid.sameLabelTop).toBe(true)
           expect(grid.overlap).toBe(false)
-          expect(grid.root.height).toBe(16)
+          const allowWrap = width === 320 && size === 'mini' && scenario === 'full-names'
+          const longest = Math.max(...grid.cells.map(cell => cell.lines))
+          expect(longest).toBeLessThanOrEqual(allowWrap ? 2 : 1)
+          expect(grid.root.height).toBe(16 * longest)
           expect(full.carriers).toEqual(ORDER)
           expect(full.labels.map((label: { text: string }) => label.text)).toEqual(ORDER.map((carrier: string) => labels[carrier]))
           expect(full.horizontalOverflow).toBe(false)
@@ -58,7 +61,7 @@ for (const width of [1440, 320]) {
             expect(cell.positionError).toBeLessThanOrEqual(0.1)
             expect(cell.markerCenterError).toBeLessThanOrEqual(0.1)
             expect(cell.markerNameGap).toBe(3)
-            expect(cell.lines).toBe(1)
+            expect(cell.lines).toBeGreaterThanOrEqual(1)
             expect(cell.clippedCharacters).toBe(0)
             expect(cell.groupInsideCell).toBe(true)
             await expect(card.locator(`[data-carrier-ping="${cell.carrier}-latency"]`)).toBeVisible()
@@ -69,6 +72,19 @@ for (const width of [1440, 320]) {
     }
   }
 }
+test('the configured return-route dot offset moves the marker relative to its label', async ({ page }) => {
+  const manual = { telecom: { label: 'CTGNET', updatedAt: AT } }
+  await installKomariFixture(page, { hideEarth: true, themeSettings: { returnRoutesVisible: true, routeDotOffset: 2, returnRouteConfig: JSON.stringify({ version: 1, nodes: { [UUID]: { manual } } }) } })
+  await page.goto('/')
+  const line = page.locator(`[data-route-node="${UUID}"] [data-route-summary]`)
+  await expect(line).toBeVisible()
+  const offset = await line.locator('[data-return-carrier="telecom"]').evaluate((entry) => {
+    const marker = entry.querySelector('[data-carrier-marker]')!.getBoundingClientRect()
+    const label = entry.querySelector('[data-route-label]')!.getBoundingClientRect()
+    return marker.top + marker.height / 2 - label.top - label.height / 2
+  })
+  expect(offset).toBeCloseTo(2, 1)
+})
 for (const [carrier, column] of [['telecom', '2'], ['mobile', '3']]) {
   test(`partial ${carrier} keeps column ${column} without manufacturing missing results`, async ({ page }) => {
     await page.setViewportSize({ width: 320, height: 1000 })

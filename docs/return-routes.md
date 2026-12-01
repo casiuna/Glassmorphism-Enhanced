@@ -53,7 +53,7 @@ Komari 后台「节点 → 编辑信息 → 标签」的普通标签显示在卡
 
 放在 `nodes.<uuid>.auto.telecom`（其它为 unicom/mobile）。这是**协议示例，不是实测数据**。`target` 只接受 Beijing/Shanghai/Guangzhou × telecom/unicom/mobile 九个固定 ID，必须与运营商匹配。只接受 `node-to-cn` 方向，最多 30 个唯一 TTL、每跳最多四个有效整数 ASN；不接收命令、任意地址或 URL。`reachedTarget=false`、多 ASN 单跳、单一响应跳、异常未来时间、未知骨干都保守显示不确定。自动 TTL 默认 24 小时，可设 1–168 小时，页面每分钟刷新时效。
 
-分类参考 Transit 的三网 ASN 词汇：163 / CN2 / CTGNET，4837 / 9929 / 10099，CMNET / CMI / CMIN2。与上游不同，本实现**不以 AS4809 单一 ASN，甚至两个响应跳直接认证 GIA**：只保留 GIA 候选、GT 候选或混合/未知。它不是运营商商业产品证明。旧有 Ping 的 RTT/丢包与此区域完全独立，Transit Relay 的两段 RTT 估算也不作为路由依据。
+分类参考 Transit 的三网 ASN 词汇：163 / CN2 / CTGNET，4837 / 9929 / 10099，CMNET / CMI / CMIN2。**不以 AS4809 单一 ASN，甚至两个响应跳认证 GIA**。当前未发布的[准确率修复候选](route-accuracy-candidate.md)统一解析跨网骨干，将名称与完整性分离，并移除自动 GT/GIA 候选推断；正式 v1.2.1 Tag/资产未改变。旧有 Ping 的 RTT/丢包与此区域完全独立，Transit Relay 的两段 RTT 估算不作为路由依据。
 
 ## 独立采集端与 1.6.0 边界
 

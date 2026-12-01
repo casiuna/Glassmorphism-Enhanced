@@ -2,8 +2,7 @@
 // ee9f31c5ff104e033ded858171ce0b63c672e878: routeClassification.ts ASN vocabulary.
 // Copyright (c) 2026 yyy622hhh; Copyright (c) 2025 Tony Liu.
 // Full permission notice: public/licenses/transit-MIT.txt.
-// Enhanced deliberately does NOT inherit upstream's confident GIA/rank claims,
-// treating IP-prefix hints as real ASNs, shell execution, or tag-write transport.
+// ASN observations are NOT evidence of GIA, SLA or another commercial product.
 export const RETURN_CARRIERS = ['telecom', 'unicom', 'mobile'] as const
 export type ReturnCarrier = typeof RETURN_CARRIERS[number]
 export const RETURN_CARRIER_NAMES: Record<ReturnCarrier, string> = { telecom: '电信', unicom: '联通', mobile: '移动' }
@@ -33,47 +32,65 @@ export interface RouteClassification {
   label: string
   confidence: 'observed' | 'mixed' | 'uncertain'
   evidence: string
+  // Same-TTL alternatives stay grouped: they must never become an ordered path.
+  backbone: number[][]
+  coverage: 'none' | 'partial' | 'supported'
+  limitations: string[]
 }
-const BACKBONES: Record<ReturnCarrier, Record<number, string>> = {
-  telecom: { 4134: '163', 4809: 'CN2', 23764: 'CTGNET' },
-  unicom: { 4837: '4837', 9929: '9929', 10099: '10099 / CUG' },
-  mobile: { 9808: 'CMNET', 58453: 'CMI', 58807: 'CMIN2' },
+const BACKBONES: Record<number, { name: string, scope: string }> = {
+  4134: { name: '163', scope: '国内骨干' },
+  4809: { name: 'CN2', scope: '骨干网络，非 GIA 认证' },
+  23764: { name: 'CTGNET', scope: '国际骨干' },
+  4837: { name: '4837', scope: '国内骨干' },
+  9929: { name: '9929', scope: '国内骨干' },
+  10099: { name: '10099', scope: '国际骨干 / CUG' },
+  9808: { name: 'CMNET', scope: '国内骨干' },
+  58453: { name: 'CMI', scope: '国际骨干' },
+  58807: { name: 'CMIN2', scope: '骨干网络，非产品认证' },
 }
 
 export function classifyReturnRoute(carrier: ReturnCarrier, hops: readonly ReturnHop[], reachedTarget: boolean): RouteClassification {
   const ordered = [...hops].sort((a, b) => a.ttl - b.ttl)
-  const names: Record<number, string> = { ...BACKBONES.telecom, ...BACKBONES.unicom, ...BACKBONES.mobile }
-  const matches = ordered.filter(hop => hop.asns.some(asn => BACKBONES[carrier][asn]))
-  const evidence = ordered.map(h => `TTL${h.ttl} ${h.asns.length ? h.asns.map(n => `AS${n}`).join('/') : '*'}`).join(' → ') || '没有可识别的逐跳 ASN'
-  const uncertain = (label = '未知'): RouteClassification => ({ label, confidence: 'uncertain', evidence })
-  if (!matches.length) {
-    const allowed = carrier === 'telecom' ? ['CN2', '163'] : carrier === 'mobile' ? ['CMI'] : []
-    const hints = [...new Set(ordered.filter(h => !h.asns.length).flatMap(h => h.prefixHints ?? []))].filter(h => allowed.includes(h))
-    return uncertain(hints.length ? `疑似 ${hints.join('/')}（仅 IP 前缀，非 ASN）` : '未知')
-  }
-  const segments: number[] = []
+  const frames: Array<{ ttl: number, asns: number[] }> = []
   for (const hop of ordered) {
-    for (const asn of hop.asns.filter(n => names[n])) {
-      if (segments.at(-1) !== asn)
-        segments.push(asn)
-    }
+    const last = frames.at(-1)
+    if (last?.ttl === hop.ttl)
+      last.asns = [...new Set([...last.asns, ...hop.asns])].sort((a, b) => a - b)
+    else
+      frames.push({ ttl: hop.ttl, asns: [...new Set(hop.asns)].sort((a, b) => a - b) })
   }
-  const unique = [...new Set(segments)]
-  const ambiguous = ordered.some((h, i) => h.asns.length > 1 || (i > 0 && h.ttl === ordered[i - 1]!.ttl))
-  const hidden = ordered.some((h, i) => !h.asns.length || (i > 0 && h.ttl - ordered[i - 1]!.ttl > 1))
-  if (!reachedTarget || matches.length < 2 || ambiguous)
-    return uncertain(`${unique.map(n => names[n]).join(' / ')}（不确定）`)
-  // Collapse only adjacent equal observations, not a global ASN set: a return
-  // to a previous backbone remains visible, e.g. 10099 → 4837 → 10099.
-  if (carrier === 'telecom' && segments.length === 2 && segments[0] === 4134 && segments[1] === 4809)
-    return { label: `CN2 GT 候选 / 163 混合${hidden ? '（疑似，隐藏跳）' : ''}`, confidence: 'mixed', evidence }
-  if (carrier === 'telecom' && segments.length === 1 && segments[0] === 4809) {
-    const ips = matches.flatMap(h => h.ips ?? [])
-    if (hidden || (ips.length > 0 && new Set(ips).size < 2))
-      return uncertain('CN2（不确定）')
-    return uncertain('CN2（GIA 候选，未认证）')
+  const backbone: number[][] = []
+  for (const frame of frames) {
+    const known = frame.asns.filter(asn => BACKBONES[asn])
+    if (known.length && JSON.stringify(backbone.at(-1)) !== JSON.stringify(known))
+      backbone.push(known)
   }
-  if (segments.length > 1)
-    return { label: `${segments.map(n => names[n] === '10099 / CUG' ? '10099' : names[n]).join(' → ')} 混合${hidden ? '（疑似，隐藏跳）' : ''}`, confidence: 'mixed', evidence }
-  return hidden ? uncertain(`${names[segments[0]!] ?? '未知'}（不确定，隐藏跳）`) : { label: names[segments[0]!] ?? '未知', confidence: 'observed', evidence }
+  const hidden = !frames.length || frames[0]!.ttl !== 1 || frames.some((h, i) => !h.asns.length || (i > 0 && h.ttl - frames[i - 1]!.ttl > 1))
+  const ambiguous = frames.some(h => h.asns.length > 1)
+  const matches = frames.filter(h => h.asns.some(asn => BACKBONES[asn]))
+  const distinctResponses = new Set(ordered.filter(h => h.asns.some(asn => BACKBONES[asn])).flatMap(h => h.ips ?? []))
+  const limitations = [
+    ...(!reachedTarget ? ['未确认到达目标'] : []),
+    ...(hidden ? ['路径不完整：隐藏跳或 ASN 缺失'] : []),
+    ...(matches.length < 2 ? ['骨干仅部分观测，后续骨干未确认'] : []),
+    ...(ambiguous ? ['同 TTL 多 ASN，无先后关系'] : []),
+    ...(distinctResponses.size === 1 ? ['骨干仅单个响应 IPv4，不能确认端到端线路'] : []),
+  ]
+  const coverage = !backbone.length ? 'none' : limitations.length ? 'partial' : 'supported'
+  const raw = ordered.map(h => `TTL${h.ttl} ${h.asns.length ? h.asns.map(n => `AS${n}`).join('/') : '*'}`).join(' → ') || '没有可识别的逐跳 ASN'
+  const scopes = backbone.map(group => group.map(asn => `AS${asn} ${BACKBONES[asn]!.scope}`).join(' / ')).join(' → ')
+  const evidence = `目标方向 ${RETURN_CARRIER_NAMES[carrier]}；${raw}${scopes ? `；已观测骨干顺序：${scopes}（非直连证明；未见部分不补造）` : ''}${limitations.length ? `；${limitations.join('；')}` : '；多跳观测，非端到端或产品认证'}`
+  if (!backbone.length) {
+    const hints = [...new Set(ordered.filter(h => !h.asns.length).flatMap(h => h.prefixHints ?? []))]
+    return { label: hints.length ? `疑似 ${hints.join('/')}（仅 IP 前缀，非 ASN）` : '未知', confidence: 'uncertain', evidence, backbone, coverage, limitations }
+  }
+  const name = backbone.map(group => group.length === 1 ? BACKBONES[group[0]!]!.name : `[${group.map(asn => BACKBONES[asn]!.name).join(' / ')} 同 TTL]`).join(' → ')
+  return {
+    label: `${name}${backbone.length > 1 ? ' 混合' : ''}${coverage === 'partial' ? '（部分观测）' : ''}`,
+    confidence: coverage === 'partial' ? 'uncertain' : backbone.length > 1 ? 'mixed' : 'observed',
+    evidence,
+    backbone,
+    coverage,
+    limitations,
+  }
 }

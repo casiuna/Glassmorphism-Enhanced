@@ -2,6 +2,18 @@
 
 All notable Glassmorphism Enhanced changes are documented here. Upstream history remains in the upstream repository and preserved Git history.
 
+## 1.3.22
+
+- Redesign the node cards and separate existing three-network, transit, and service Ping views. Keep favorites in the list and detail views without a star on the card.
+- Add IP quality and origin badges, an optional automatic route and IP profile, and independent traffic-cycle counters. Basic monitoring and manual route labels still only require the theme ZIP.
+- See the [release notes](docs/release-notes-v1.3.22.md) and the [v1.3 development history](docs/development-notes-v1.3.md). Intermediate development versions are recorded, not separately released.
+
+## 1.3.0 — Release candidate
+
+- Replace history-based cycle reconstruction with the optional Traffic Cycle Plugin 0.1.1. Use existing per-node reset days, preserve existing plugin counters on upgrade, and keep native cumulative values separate from cycle usage.
+- Integrate the existing TCP/UDP summaries and conservative ASN classification with Return Route Plugin / Helper 0.3.1. Keep Ping, Transit, card geometry and the three equal route columns unchanged.
+- Ship the native Theme ZIP separately from the optional Components archive. This candidate does not claim a production billing-grade ledger or a completed live monthly rollover.
+
 ## 1.2.1
 
 - Preserve the Enhanced identity and existing settings while refining centered header tags and the approved equal-thirds route summary: fixed red/blue/green columns, each dot-name group centered, full names without ellipsis. Invalid or unauthorized automatic results do not create public placeholders.

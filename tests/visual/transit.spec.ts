@@ -142,11 +142,23 @@ test('transit targets independently select multiple relays', async ({ page }) =>
     transitRules: 'RelayNode|TargetNode|Relay-Target-v6\nRelayOther|TargetB|Relay-Target-v6',
   })
   await page.goto('/')
-  await expect(card(page).locator('[data-carrier-ping="unicom-latency"]')).toContainText('≈95 ms')
-  await expect(card(page, 'TargetB').locator('[data-carrier-ping="unicom-latency"]')).toHaveAttribute('title', /联通 · 中转估算[\s\S]*经 RelayOther[\s\S]*32 ms \+ 63 ms = ≈95 ms/)
+  const first = card(page)
+  const second = card(page, 'TargetB')
+  await first.scrollIntoViewIfNeeded()
+  await second.scrollIntoViewIfNeeded()
+  // Ping subscriptions are viewport-gated. Wait for the specific relay result,
+  // not the first render of a card or its temporary direct-Ping placeholder.
+  await expect(first.locator('[data-carrier-ping="unicom-latency"]')).toHaveAttribute('title', /经 RelayNode[\s\S]*32 ms \+ 63 ms = ≈95 ms/)
+  await expect(second.locator('[data-carrier-ping="unicom-latency"]')).toHaveAttribute('title', /经 RelayOther[\s\S]*32 ms \+ 63 ms = ≈95 ms/)
+  for (const [carrier, estimate] of [['unicom', 95], ['telecom', 105], ['mobile', 115]] as const) {
+    const row = second.locator(`[data-carrier-ping="${carrier}-latency"]`)
+    await expect(row).toContainText(`≈${estimate} ms`)
+  }
   await updateLiveState(page, { online: false })
-  await expect(card(page).locator('[data-carrier-ping="unicom-latency"]')).toHaveAttribute('title', /中转节点离线/)
-  await expect(card(page, 'TargetB').locator('[data-carrier-ping="unicom-latency"]')).toContainText('≈95 ms')
+  await expect(first.locator('[data-carrier-ping="unicom-latency"]')).toHaveAttribute('title', /中转节点离线/)
+  await expect(second.locator('[data-carrier-ping="unicom-latency"]')).toContainText('≈95 ms')
+  await updateLiveState(page, { online: true })
+  await expect(first.locator('[data-carrier-ping="unicom-latency"]')).toContainText('≈95 ms')
 })
 
 test('transit localizes new labels and tooltip fields in English', async ({ page }) => {

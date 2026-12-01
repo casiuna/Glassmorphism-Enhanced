@@ -12,16 +12,14 @@ const manifest = JSON.parse(read('komari-theme.json'))
 const RELATIVE_LINK = /\[[^\]]*\]\(([^)]+)\)/g
 const files = ['README.md', 'docs/full.md', 'docs/companion.md', 'docs/full-validation.md', 'docs/return-routes.md', 'docs/releasing.md', 'docs/release-assets.md', `docs/release-notes-v${manifest.version}.md`]
 
-test('current installation documents distinguish published theme and optional 0.3 components', () => {
+test('current native and optional component versions agree with installation docs', () => {
   assert.equal(manifest.short, 'Enhanced')
-  for (const path of ['companion/enhanced-route-probe/komari-plugin.json', 'companion/helper/helper-version.json'])
-    assert.equal(JSON.parse(read(path)).version, '0.3.0')
-  for (const path of ['README.md', 'docs/full.md', 'docs/companion.md', 'docs/full-validation.md', 'docs/return-routes.md']) {
-    const head = read(path).slice(0, 400)
-    assert(head.includes(manifest.version), path)
-    assert(!head.includes('尚未发布') && !head.includes('本地候选'), path)
-  }
-  assert(read('docs/full.md').includes('0.3.0+git.0332d5f'))
+  assert.equal(JSON.parse(read('companion/enhanced-route-probe/komari-plugin.json')).version, '0.4.6')
+  assert.equal(JSON.parse(read('companion/helper/helper-version.json')).version, '0.4.2')
+  const trafficVersion = JSON.parse(read('companion/enhanced-traffic-cycle/komari-plugin.json')).version
+  assert.equal(trafficVersion, '0.1.1')
+  for (const path of ['README.md', 'docs/traffic-cycles.md', `docs/release-notes-v${manifest.version}.md`])
+    assert(read(path).includes(`enhanced-traffic-cycle-${trafficVersion}.zip`), path)
 })
 test('README prioritizes native install and separates developer and optional Full dependencies', () => {
   const text = read('README.md')
@@ -33,11 +31,10 @@ test('README prioritizes native install and separates developer and optional Ful
 test('rendered Release body leads with native ZIP and links corrected maintained documentation', () => {
   const m = releaseMetadata(root)
   assert(m.body.startsWith('## 推荐安装：原生主题 ZIP'))
-  assert(m.body.indexOf('komari-theme-Glassmorphism-build-0332d5f.zip') < m.body.indexOf('## 可选高级安装'))
-  assert(m.body.includes('不需要 Enhanced Plugin、Helper 或 Full'))
-  assert(m.body.includes('尚未完成生产验收'))
-  assert(m.body.includes('/blob/main/docs/full.md'))
-  assert(!m.body.includes('/blob/0332d5f7c73f7994ba21c01e4b739d04835120b1/docs/full.md'))
+  assert(m.body.includes(`Glassmorphism-Enhanced-v${m.version}.zip`))
+  assert(m.body.indexOf(`Glassmorphism-Enhanced-v${m.version}.zip`) < m.body.indexOf('## 可选高级安装'))
+  assert(m.body.includes('基本监控与手工线路无需伴生组件'))
+  assert(m.body.includes('不宣称生产跨月自动清零'))
 })
 test('all new maintained relative file links resolve', () => {
   for (const file of files) {
@@ -54,10 +51,12 @@ test('historical tag and bundled-document limitations are explicit rather than r
     assert(read(file).includes('Tag') && (read(file).includes('不会随') || read(file).includes('不变')), file)
   assert(read('docs/full-validation.md').includes('历史 v1.2.0 记录'))
 })
-test('future filename migration is assessment-only and preserves old download links', () => {
+test('new naming keeps exactly one public ZIP, while old download links stay intact', () => {
   const text = read('docs/release-assets.md')
   assert(text.includes('Glassmorphism-Enhanced-vX.Y.Z.zip'))
-  assert(text.includes('本轮仅完成影响评估，不激活命名迁移'))
   assert(text.includes('恰有一个 `.zip`'))
   assert(text.includes('/releases/download/v1.2.1/komari-theme-Glassmorphism-build-0332d5f.zip'))
+  const workflowAssets = read('.github/workflows/release-on-version-bump.yml').split('          files: |').at(-1).trim().split('\n').map(x => x.trim())
+  assert.deepEqual(workflowAssets.filter(x => x.endsWith('.zip')), ['test-results/release/Glassmorphism-Enhanced-v*.zip'])
+  assert(workflowAssets.some(x => x.endsWith('Glassmorphism-Enhanced-Components-v*.tar.gz')))
 })

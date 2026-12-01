@@ -7,6 +7,33 @@ const JOB_ID = /^[0-9a-f]{48}$/
 const HELPER_VERSION = /^\d+\.\d+\.\d+(?:[-+][0-9A-Z.+-]{1,80})?$/i
 const CITIES = ['beijing', 'shanghai', 'guangzhou', 'hubei']
 const CARRIERS = ['telecom', 'unicom', 'mobile']
+const TQ = 'tq-tcp'
+const TQ_PERIOD = 20160
+const TQ_HELPER = /^0\.(?:3\.[23]|4\.\d{1,3})(?:[-+].*)?$/
+// Helpers from 0.4.1 understand the per-job ipProfile flag; older ones reject unknown job keys.
+const IP_FLAG_HELPER = /^0\.4\.(?:[1-9]|\d{2,3})(?:[-+].*)?$/
+const TQ_TARGETS = {
+  telecom: ['106.37.68.13', '180.102.111.180', '14.22.119.34', '42.202.219.238', '118.112.1.150'],
+  unicom: ['221.222.185.232', '112.80.130.226', '122.13.24.8', '42.59.0.146', '119.6.217.100'],
+  mobile: ['211.136.25.153', '36.155.201.54', '211.139.145.129', '111.26.55.227', '36.133.60.1'],
+}
+// Schema 5 (Helper 0.4.x): ten fixed TCP/80 targets per carrier from the public TcpQuality
+// catalogue (getNodes?format=tsv&scope=v4, 2026-11-26): 北京 上海 江苏 浙江 广东 山东 湖北 四川 陕西 辽宁.
+const TQ_TARGETS_V5 = {
+  telecom: ['106.37.68.13', '101.226.101.195', '117.62.242.159', '183.131.147.4', '14.22.119.34', '140.249.80.180', '171.43.197.25', '118.112.1.150', '113.141.78.120', '42.101.49.95'],
+  unicom: ['221.222.185.232', '58.246.163.108', '112.86.231.143', '60.12.119.66', '122.13.24.8', '61.179.132.179', '220.202.13.165', '119.6.217.100', '124.89.67.172', '42.59.0.145'],
+  mobile: ['211.136.25.153', '117.185.117.117', '36.155.201.93', '112.13.92.194', '211.139.145.129', '120.221.173.240', '111.48.110.50', '36.133.60.2', '218.200.36.30', '36.143.199.207'],
+}
+const TQ_ASNS = { 4134: '163', 4809: 'CN2', 23764: 'CTGNET', 4837: '4837', 9929: '9929', 10099: '10099', 9808: 'CMNET', 58453: 'CMI', 58807: 'CMIN2' }
+// "Best observed wins": any single path with clear evidence decides; best first per carrier.
+const TQ_RANK = {
+  telecom: ['CN2GIA', 'CN2GT', 'CTGNET', '163'],
+  unicom: ['9929', '10099', '4837'],
+  mobile: ['CMIN2', 'CMI'],
+}
+const TQ_LABELS = new Set([...Object.values(TQ_ASNS), ...Object.values(TQ_RANK).flat()])
+const IP_ERRORS = ['disabled', 'no-public-ipv4', 'timeout', 'http-error', 'invalid-response', 'transport-failed']
+const COUNTRY = /^[a-z]{2}$/
 const RAW_HASH = /^[a-f0-9]{64}$/
 const CDN_ID = 'hubei-cdn'
 const CDN_HOSTS = { telecom: 'hb-ct-v4.ip.zstaticcdn.com', unicom: 'hb-cu-v4.ip.zstaticcdn.com', mobile: 'hb-cm-v4.ip.zstaticcdn.com' }
@@ -59,19 +86,26 @@ function keys(value, allowed) {
 function policy(raw) {
   keys(raw, ['enabled', 'nodes', 'cdnTargets'])
   const cdnTargets = cdnProfiles(raw.cdnTargets)
-  const nodes = typeof raw.nodes === 'string' ? JSON.parse(raw.nodes) : raw.nodes || {}
-  assert(Object.keys(nodes).length <= 200, 'too many nodes')
-  keys(nodes, Object.keys(nodes))
+  const input = typeof raw.nodes === 'string' ? JSON.parse(raw.nodes) : raw.nodes || {}
+  keys(input, Object.keys(input))
+  assert(Object.keys(input).length <= 200, 'too many nodes')
+  const nodes = { ...input }
   for (const uuid of Object.keys(nodes)) {
     assert(UUID.test(uuid), 'UUID required')
     const item = nodes[uuid]
-    keys(item, ['enabled', 'city', 'periodMinutes'])
-    assert(typeof item.enabled === 'boolean' && (CITIES.includes(item.city) || Object.hasOwn(cdnTargets, item.city)), 'invalid node policy')
-    assert(Number.isInteger(item.periodMinutes) && item.periodMinutes >= 60 && item.periodMinutes <= 10080, 'period must be 60–10080 minutes')
+    keys(item, ['enabled', 'city', 'periodMinutes', 'ipProfile'])
+    assert(item.ipProfile === undefined || (typeof item.ipProfile === 'boolean' && item.city === TQ), 'IP profile lookup is only available with tq-tcp')
+    assert(typeof item.enabled === 'boolean' && (item.city === TQ || CITIES.includes(item.city) || Object.hasOwn(cdnTargets, item.city)), 'invalid node policy')
+    const minutes = item.city === TQ ? item.periodMinutes ?? TQ_PERIOD : item.periodMinutes
+    assert(Number.isInteger(minutes) && minutes >= 60 && minutes <= (item.city === TQ ? TQ_PERIOD : 10080), 'invalid collection period')
+    if (item.city === TQ)
+      nodes[uuid] = { ...item, periodMinutes: minutes }
   }
   return { enabled: raw.enabled === true, nodes, ...(raw.cdnTargets !== undefined ? { cdnTargets } : {}) }
 }
 function normalizeResult(result, uuid, city, now) {
+  if (result?.schema === 4 || city === TQ)
+    return normalizeTq(result, uuid, city, now)
   if (result && [2, 3].includes(result.schema))
     return normalizeV2Result(result, uuid, city, now)
   keys(result, ['schema', 'uuid', 'city', 'collectedAt', 'source', 'carriers'])
@@ -110,6 +144,154 @@ function evidenceTime(value, now) {
   const time = Date.parse(value)
   assert(Number.isFinite(time) && Math.abs(now - time) <= 300000 && new Date(time).toISOString().slice(0, 19) === value.slice(0, 19), 'invalid evidence time')
   return new Date(time).toISOString()
+}
+function normalizeIpProfile(profile, now) {
+  keys(profile, ['source', 'fetchedAt', 'error', 'trustScore', 'countryCode', 'registeredCountryCode', 'geoCountryCodes', 'isPublicService', 'isResidential', 'isDatacenter', 'isVpn', 'isProxy', 'isTor', 'asn', 'isp'])
+  assert(profile.source === 'net.coffee', 'invalid IP profile source')
+  const fetchedAt = evidenceTime(profile.fetchedAt, now)
+  if (profile.error !== undefined) {
+    assert(IP_ERRORS.includes(profile.error) && Object.keys(profile).length === 3, 'invalid IP profile error')
+    return { source: profile.source, fetchedAt, error: profile.error }
+  }
+  const flag = value => value === null || typeof value === 'boolean'
+  assert(profile.trustScore === null || (Number.isInteger(profile.trustScore) && profile.trustScore >= 0 && profile.trustScore <= 100), 'invalid trust score')
+  assert([profile.countryCode, profile.registeredCountryCode].every(code => code === null || (typeof code === 'string' && COUNTRY.test(code))), 'invalid country code')
+  assert(profile.geoCountryCodes === undefined || (Array.isArray(profile.geoCountryCodes) && profile.geoCountryCodes.length >= 1 && profile.geoCountryCodes.length <= 8 && new Set(profile.geoCountryCodes).size === profile.geoCountryCodes.length && profile.geoCountryCodes.every(code => typeof code === 'string' && COUNTRY.test(code))), 'invalid geo source countries')
+  assert(['isPublicService', 'isResidential', 'isDatacenter', 'isVpn', 'isProxy', 'isTor'].every(name => flag(profile[name])), 'invalid IP flags')
+  assert(profile.asn === null || (Number.isInteger(profile.asn) && profile.asn > 0 && profile.asn <= 4294967295), 'invalid ASN')
+  assert(profile.isp === null || (typeof profile.isp === 'string' && profile.isp.length <= 80 && ![...profile.isp].some(ch => ch.charCodeAt(0) < 32 || ch.charCodeAt(0) === 127)), 'invalid ISP')
+  return { ...profile, fetchedAt }
+}
+/** Display summary of the last valid IP profile (no IP address). */
+function ipSummary(profile) {
+  return profile ? { score: profile.trustScore, origin: ipOrigin(profile), isResidential: profile.isResidential, isDatacenter: profile.isDatacenter, isVpn: profile.isVpn, isProxy: profile.isProxy, isTor: profile.isTor, asn: profile.asn, isp: profile.isp, fetchedAt: profile.fetchedAt } : null
+}
+/** Outcome of the most recent lookup, for administrator diagnosis. */
+function ipStatus(node) {
+  if (!node?.tqAttempt)
+    return null
+  if (node.tqAttempt.schema !== 5)
+    return 'helper-upgrade-required'
+  if (!node.tqAttempt.ipProfile)
+    return 'not-configured'
+  return node.tqAttempt.ipProfile.error ?? 'ok'
+}
+/** 原生 only when geo and registered country agree; never for public anycast services. */
+/**
+ * Evidence-based origin. Net.Coffee omits is_public_service for ordinary IPs, so only an explicit
+ * true counts as a public (anycast) service. 'native' needs every geolocation source to agree with
+ * the registered country; 'registered-elsewhere' needs the sources to agree on a different one.
+ * Missing or conflicting data is 'unknown' (shown as 无法判断). Never infers 广播.
+ */
+function ipOrigin(profile) {
+  if (!profile || profile.error)
+    return null
+  if (profile.isPublicService === true || !profile.countryCode || !profile.registeredCountryCode)
+    return 'unknown'
+  const geo = new Set([profile.countryCode, ...(profile.geoCountryCodes ?? [])])
+  if (geo.size !== 1)
+    return 'unknown'
+  return profile.countryCode === profile.registeredCountryCode ? 'native' : 'registered-elsewhere'
+}
+function normalizeTq(result, uuid, city, now) {
+  const v5 = result?.schema === 5
+  keys(result, ['schema', 'uuid', 'city', 'collectedAt', 'source', 'lookups', 'cacheHits', 'lookupFailed', 'carriers', ...(v5 ? ['ipProfile'] : [])])
+  assert((result.schema === 4 || v5) && result.uuid === uuid && city === TQ && result.city === city && result.source === 'helper', 'invalid TQ result binding')
+  const collectedAt = evidenceTime(result.collectedAt, now)
+  keys(result.carriers, CARRIERS)
+  const catalogue = v5 ? TQ_TARGETS_V5 : TQ_TARGETS
+  const targetCount = result.carriers.telecom?.length
+  assert(v5 ? targetCount === catalogue.telecom.length : targetCount === 3 || targetCount === 5, 'invalid fixed TQ target count')
+  assert([result.lookups, result.cacheHits].every(Number.isInteger) && result.lookups >= 0 && result.lookups <= (v5 ? 320 : 96) && result.cacheHits >= 0 && result.cacheHits <= targetCount * CARRIERS.length * 20 && typeof result.lookupFailed === 'boolean', 'invalid ASN budget')
+  for (const carrier of CARRIERS) {
+    const paths = result.carriers[carrier]
+    assert(Array.isArray(paths) && paths.length === targetCount, 'inconsistent fixed TQ target count')
+    paths.forEach((row, index) => {
+      keys(row, ['ip', 'status', 'reached', 'hops'])
+      assert(row.ip === catalogue[carrier][index] && STATUSES.includes(row.status) && typeof row.reached === 'boolean' && Array.isArray(row.hops) && row.hops.length <= 20, 'invalid fixed TCP target')
+      let last = 0
+      for (const hop of row.hops) {
+        assert(Array.isArray(hop) && hop.length === 3 && Number.isInteger(hop[0]) && hop[0] > last && hop[0] <= 20 && ipv4(hop[1]), 'invalid TCP hop')
+        assert(Array.isArray(hop[2]) && hop[2].length <= 4 && new Set(hop[2]).size === hop[2].length && hop[2].every(n => Number.isInteger(n) && n > 0 && n <= 4294967295) && (!hop[2].length || (hop[1] !== row.ip && publicV4(hop[1]))), 'invalid public ASN evidence')
+        last = hop[0]
+      }
+      assert(!row.reached || row.hops.some(h => h[1] === row.ip), 'no target response')
+    })
+  }
+  return { ...result, collectedAt, ...(v5 && result.ipProfile !== undefined ? { ipProfile: normalizeIpProfile(result.ipProfile, now) } : {}) }
+}
+const TQ_MOBILE = ['CMIN2', 'CMI', 'CMNET']
+
+function compactTqLabel(sequence) {
+  const observed = TQ_MOBILE.find(label => sequence.includes(label))
+  // Use CMI as the ordinary mobile display label, including domestic CMNET.
+  // Keep the original AS9808/AS58453 observations distinct in raw evidence.
+  const mobile = observed === 'CMNET' ? 'CMI' : observed
+  let emitted = false
+  return sequence.flatMap((label) => {
+    if (!TQ_MOBILE.includes(label))
+      return [label]
+    if (emitted)
+      return []
+    emitted = true
+    return [mobile]
+  }).join(' → ')
+}
+
+// Backbone prefixes used only when a hop carries no ASN: 59.43/16 CN2, 202.97/16 ChinaNet 163
+// backbone, 219.158/16 CU 4837 backbone, 218.105/16 + 210.51/16 CUII 9929, 223.120/16 CMI.
+const TQ_PREFIX = [['59.43.', 'CN2'], ['202.97.', '163BB'], ['219.158.', '4837'], ['218.105.', '9929'], ['210.51.', '9929'], ['223.120.', 'CMI']]
+
+function tqSequence(row) {
+  // Partial paths count: a TCP trace that stops before the target still shows the backbone it took.
+  if (!['ok', 'timeout'].includes(row.status))
+    return []
+  const sequence = []
+  for (const [, ip, asns] of row.hops) {
+    if (ip === row.ip)
+      continue
+    const labels = asns.filter(n => Object.hasOwn(TQ_ASNS, n)).map(n => TQ_ASNS[n])
+    if (!asns.length)
+      labels.push(...TQ_PREFIX.filter(([prefix]) => ip.startsWith(prefix)).map(([, label]) => label))
+    for (const label of labels) {
+      if (sequence.at(-1) !== label)
+        sequence.push(label)
+    }
+  }
+  return sequence
+}
+
+function classifyTqPath(carrier, row) {
+  const seq = tqSequence(row)
+  const has = label => seq.includes(label)
+  if (carrier === 'telecom') {
+    // CN2 with the 202.97 ChinaNet backbone in the same path is GT; CN2 without it is GIA.
+    if (has('CN2'))
+      return has('163BB') ? 'CN2GT' : 'CN2GIA'
+    if (has('CTGNET'))
+      return 'CTGNET'
+    return has('163') || has('163BB') ? '163' : null
+  }
+  if (carrier === 'unicom') {
+    if (has('9929'))
+      return '9929'
+    const cug = seq.indexOf('10099')
+    // Agreed exception: 10099 handing over to 4837 is a 4837 route, not 10099.
+    if (cug !== -1)
+      return seq.slice(cug + 1).includes('4837') ? '4837' : '10099'
+    return has('4837') ? '4837' : null
+  }
+  if (has('CMIN2'))
+    return 'CMIN2'
+  return has('CMI') || has('CMNET') ? 'CMI' : null
+}
+
+function tallyTq(result) {
+  return Object.fromEntries(CARRIERS.map((carrier) => {
+    const targets = result.carriers[carrier].map(row => ({ ip: row.ip, reached: row.reached, label: classifyTqPath(carrier, row) }))
+    const label = TQ_RANK[carrier].find(best => targets.some(row => row.label === best)) ?? null
+    return [carrier, { label, targets }]
+  }))
 }
 function normalizeV2Result(result, uuid, city, now) {
   const cdn = result.schema === 3
@@ -155,9 +337,14 @@ function normalizeV2Result(result, uuid, city, now) {
       assert(STATUSES.includes(row.status) && typeof row.reachedTarget === 'boolean' && Array.isArray(row.hops) && row.hops.length <= 20, 'invalid protocol result')
       const at = evidenceTime(row.collectedAt, Date.parse(collectedAt))
       assert(Date.parse(at) <= Date.parse(collectedAt), 'protocol time after batch')
-      keys(row.asnLookup, ['enabled', 'queries', 'cacheHits', 'failures'])
+      const diagnostics = ['queryFailures', 'notQueried', 'budgetExhausted']
+      keys(row.asnLookup, ['enabled', 'queries', 'cacheHits', 'failures', ...diagnostics])
       assert(typeof row.asnLookup.enabled === 'boolean' && ['queries', 'cacheHits', 'failures'].every(k => Number.isInteger(row.asnLookup[k]) && row.asnLookup[k] >= 0 && row.asnLookup[k] <= 80), 'invalid lookup accounting')
       assert(row.asnLookup.enabled || ['queries', 'cacheHits', 'failures'].every(k => row.asnLookup[k] === 0), 'disabled external lookup has activity')
+      if (diagnostics.some(k => row.asnLookup[k] !== undefined)) {
+        assert(diagnostics.every(k => Number.isInteger(row.asnLookup[k]) && row.asnLookup[k] >= 0 && row.asnLookup[k] <= 80 && (row.asnLookup.enabled || row.asnLookup[k] === 0)), 'invalid lookup diagnostics')
+        assert(row.asnLookup.queryFailures + row.asnLookup.notQueried === row.asnLookup.failures && row.asnLookup.budgetExhausted <= row.asnLookup.notQueried, 'inconsistent lookup diagnostics')
+      }
       queries += row.asnLookup.queries
       const ttls = new Set()
       const hops = row.hops.map((hop) => {
@@ -236,13 +423,15 @@ class Coordinator {
     }
     const node = this.node(uuid)
     node.seenAt = this.now()
+    if (setting.city === TQ && !TQ_HELPER.test(node.helperVersion ?? ''))
+      return { schema: 1, uuid, state: 'helper-upgrade-required', job: null }
     let job = node.job
     const now = this.now()
     if (job && (job.city !== setting.city || (job.city === CDN_ID && job.targetBinding !== cdnBinding(config.cdnTargets[CDN_ID])))) {
       job.status = 'cancelled'
       job.lease = null
     }
-    if (job && job.expires <= now && ['queued', 'running'].includes(job.status))
+    if (job && ((job.expires <= now && ['queued', 'running'].includes(job.status)) || (job.city === TQ && job.status === 'running' && job.leaseUntil <= now)))
       job.status = 'expired'
     if ((!job || !['queued', 'running'].includes(job.status)) && now - node.lastStarted >= setting.periodMinutes * 60000)
       job = this.enqueue(uuid, setting.city, config)
@@ -252,7 +441,8 @@ class Coordinator {
     job.status = 'running'
     job.lease = this.randomId()
     job.leaseUntil = now + 180000
-    return { schema: 1, uuid, state: 'running', job: { id: job.id, city: job.city, lease: job.lease, leaseUntil: job.leaseUntil, ...(job.targetBinding ? { targetBinding: job.targetBinding } : {}) } }
+    const ipFlag = job.city === TQ && IP_FLAG_HELPER.test(node.helperVersion ?? '') ? { ipProfile: setting.ipProfile === true } : {}
+    return { schema: 1, uuid, state: 'running', job: { id: job.id, city: job.city, lease: job.lease, leaseUntil: job.leaseUntil, ...(job.targetBinding ? { targetBinding: job.targetBinding } : {}), ...ipFlag } }
   }
 
   submit(uuid, body, config) {
@@ -268,11 +458,16 @@ class Coordinator {
       assert(body.result?.schema === 3 && body.result.targetBinding === job.targetBinding && job.targetBinding === cdnBinding(config.cdnTargets[CDN_ID]), 'CDN policy/lease binding changed')
     const result = normalizeResult(body.result, uuid, job.city, this.now())
     if (job.status === 'completed') {
-      assert(JSON.stringify(node.latest) === JSON.stringify(result), 'completed result differs')
+      assert(JSON.stringify(job.city === TQ ? node.tqAttempt : node.latest) === JSON.stringify(result), 'completed result differs')
       return { accepted: true, duplicate: true }
     }
     assert(job.status === 'running' && job.leaseUntil > this.now() && job.expires > this.now(), 'lease expired')
-    node.latest = result
+    if (job.city === TQ) {
+      this.saveTq(node, result)
+    }
+    else {
+      node.latest = result
+    }
     job.status = 'completed'
     return { accepted: true, duplicate: false }
   }
@@ -281,19 +476,105 @@ class Coordinator {
     const nodes = {}
     for (const uuid of new Set([...Object.keys(config.nodes), ...Object.keys(this.nodes)])) {
       const node = this.nodes[uuid]
+      const tq = config.nodes[uuid]?.city === TQ
       nodes[uuid] = {
         enabled: Boolean(config.enabled && config.nodes[uuid]?.enabled),
         seenAt: node ? node.seenAt : null,
         registeredAt: node?.registeredAt ?? null,
         helperVersion: node?.helperVersion || null,
         state: node && node.job ? (['queued', 'running'].includes(node.job.status) && node.job.expires <= this.now() ? 'expired' : node.job.status) : 'not-detected',
-        latest: node ? node.latest : null,
+        latest: tq ? null : node?.latest ?? null,
+        ...(tq && node?.tqAttempt ? { tq: this.tqSummary(node) } : {}),
+        // Administrator-only: last valid IP profile plus the latest lookup outcome.
+        ...(tq && node?.tqAttempt ? { ip: ipSummary(node.ipGood), ipStatus: ipStatus(node) } : {}),
       }
     }
     return { schema: 1, nodes }
   }
 
   exportState() { return { schema: 1, nodes: this.nodes } }
+
+  saveTq(node, result) {
+    node.tqAttempt = result
+    // Failed lookups never replace the last valid profile.
+    if (result.ipProfile && !result.ipProfile.error)
+      node.ipGood = result.ipProfile
+    node.tqGood ??= {}
+    for (const [carrier, vote] of Object.entries(tallyTq(result))) {
+      if (vote.label)
+        node.tqGood[carrier] = { label: vote.label, collectedAt: result.collectedAt }
+    }
+  }
+
+  importTq(uuid, capture, config) {
+    const configured = Object.entries(config.nodes).filter(([, node]) => node.enabled)
+    assert(config.enabled === false && configured.length === 1 && configured[0][0] === uuid && configured[0][1].city === TQ, 'disable scheduling and scope import to one configured TQ node')
+    const now = this.now()
+    const at = Date.parse(capture?.collectedAt)
+    assert(now - TQ_PERIOD * 60000 < at && at <= now, 'saved capture must be within its original update cycle')
+    const result = normalizeTq(capture, uuid, TQ, at)
+    const node = this.node(uuid)
+    assert(!node.tqAttempt || Date.parse(node.tqAttempt.collectedAt) < at, 'saved capture already present or superseded')
+    assert(!node.job || !['queued', 'running'].includes(node.job.status), 'active lease must finish before importing')
+    this.saveTq(node, result)
+    // This was a genuine observation, not a synthetic lease or new probe.
+    node.lastStarted = Math.max(node.lastStarted, at)
+    return { imported: true, collectedAt: result.collectedAt }
+  }
+
+  tqSummary(node, labels = tallyTq(node.tqAttempt)) {
+    return {
+      collectedAt: node.tqAttempt.collectedAt,
+      carriers: Object.fromEntries(CARRIERS.map((carrier) => {
+        const vote = labels[carrier]
+        const saved = node.tqGood?.[carrier]
+        const lastValid = vote.label
+          ? { label: vote.label, collectedAt: node.tqAttempt.collectedAt }
+          : saved && { ...saved, label: compactTqLabel(saved.label.split(' → ')) }
+        return [carrier, { lastValid: lastValid ?? null, majority: vote.label !== null, observed: [...new Set(vote.targets.map(row => row.label).filter(Boolean))] }]
+      })),
+    }
+  }
+
+  tqEvidence(uuid) {
+    assert(UUID.test(uuid) && Object.hasOwn(this.nodes, uuid), 'invalid TQ UUID')
+    const node = this.nodes[uuid]
+    assert(node.tqAttempt, 'no TQ evidence for this node')
+    const votes = tallyTq(node.tqAttempt)
+    const lastValid = Object.fromEntries(Object.entries(this.tqSummary(node, votes).carriers).flatMap(([carrier, row]) => row.lastValid ? [[carrier, row.lastValid]] : []))
+    return { protocol: 'tcp', periodMinutesDefault: TQ_PERIOD, attempt: node.tqAttempt, votes, lastValid }
+  }
+
+  /**
+   * Public, unauthenticated summary: per node only the current route names and the IP
+   * score/type. No IPs, hops, ASNs per hop, leases, versions or schedule.
+   *
+   * `visible` must be a Set of UUIDs that Komari currently shows to anonymous visitors,
+   * obtained server-side. A node is returned only if it is in that set AND enabled in this
+   * plugin. Anything else — private site (empty set), list unavailable or untrusted (null),
+   * hidden or deleted nodes (absent) — returns nothing. Never rely on the theme to filter.
+   */
+  publicSummary(config, visible) {
+    const nodes = {}
+    if (!(visible instanceof Set))
+      return { schema: 1, nodes }
+    for (const [uuid, node] of Object.entries(this.nodes)) {
+      if (!visible.has(uuid) || !config.enabled || !config.nodes[uuid]?.enabled)
+        continue
+      const row = {}
+      if (node.tqAttempt) {
+        const carriers = this.tqSummary(node).carriers
+        const routes = Object.fromEntries(CARRIERS.flatMap(carrier => carriers[carrier].lastValid ? [[carrier, carriers[carrier].lastValid]] : []))
+        if (Object.keys(routes).length)
+          row.routes = routes
+      }
+      if (node.ipGood)
+        row.ip = ipSummary(node.ipGood)
+      if (row.routes || row.ip)
+        nodes[uuid] = row
+    }
+    return { schema: 1, nodes }
+  }
 
   restoreNode(uuid, node, config) {
     assert(config.enabled === false, 'disable collection before restoring')
@@ -309,16 +590,32 @@ class Coordinator {
     for (const uuid of Object.keys(raw.nodes)) {
       assert(UUID.test(uuid), 'invalid stored UUID')
       const node = raw.nodes[uuid]
-      keys(node, ['seenAt', 'registeredAt', 'helperVersion', 'lastStarted', 'latest', 'job'])
+      keys(node, ['seenAt', 'registeredAt', 'helperVersion', 'lastStarted', 'latest', 'job', 'tqAttempt', 'tqGood', 'ipGood'])
       assert(Number.isFinite(node.lastStarted) && node.lastStarted >= 0, 'invalid stored node')
       assert(node.seenAt === null || (Number.isFinite(node.seenAt) && node.seenAt >= 0), 'invalid heartbeat')
       assert(node.registeredAt === undefined || (Number.isFinite(node.registeredAt) && node.registeredAt >= 0), 'invalid registration time')
       assert(node.helperVersion === undefined || (typeof node.helperVersion === 'string' && HELPER_VERSION.test(node.helperVersion)), 'invalid helper version')
-      if (node.latest)
+      if (node.latest) {
+        assert([1, 2, 3].includes(node.latest.schema), 'invalid legacy stored result')
         normalizeResult(node.latest, uuid, node.latest.city, Date.parse(node.latest.collectedAt))
+      }
+      if (node.tqAttempt)
+        normalizeTq(node.tqAttempt, uuid, TQ, Date.parse(node.tqAttempt.collectedAt))
+      if (node.ipGood) {
+        const profile = normalizeIpProfile(node.ipGood, Date.parse(node.ipGood.fetchedAt))
+        assert(!profile.error, 'stored IP profile must be a valid observation')
+      }
+      if (node.tqGood) {
+        keys(node.tqGood, CARRIERS)
+        for (const row of Object.values(node.tqGood)) {
+          keys(row, ['label', 'collectedAt'])
+          assert(typeof row.label === 'string' && row.label.length <= 180 && row.label.split(' → ').every(l => TQ_LABELS.has(l)), 'invalid saved route label')
+          evidenceTime(row.collectedAt, Date.parse(row.collectedAt))
+        }
+      }
       if (node.job) {
         keys(node.job, ['id', 'city', 'status', 'createdAt', 'expires', 'lease', 'leaseUntil', 'targetBinding'])
-        assert((CITIES.includes(node.job.city) || node.job.city === CDN_ID) && JOB_ID.test(node.job.id), 'invalid stored job')
+        assert((CITIES.includes(node.job.city) || node.job.city === CDN_ID || node.job.city === TQ) && JOB_ID.test(node.job.id), 'invalid stored job')
         if (node.job.city === CDN_ID)
           bindingProfile(node.job.targetBinding)
         else
@@ -328,7 +625,16 @@ class Coordinator {
         assert(node.job.lease === null || JOB_ID.test(node.job.lease), 'invalid lease')
       }
     }
-    this.nodes = raw.nodes
+    // Store.restore() checkpoints this migration atomically. Only derived
+    // labels are updated; the captures, timestamps and schedule are untouched.
+    this.nodes = Object.fromEntries(Object.entries(raw.nodes).map(([uuid, node]) => {
+      if (!node.tqAttempt && !node.tqGood)
+        return [uuid, node]
+      const tqGood = node.tqAttempt
+        ? Object.fromEntries(Object.entries(this.tqSummary(node).carriers).flatMap(([carrier, row]) => row.lastValid ? [[carrier, row.lastValid]] : []))
+        : Object.fromEntries(Object.entries(node.tqGood).map(([carrier, row]) => [carrier, { ...row, label: compactTqLabel(row.label.split(' → ')) }]))
+      return [uuid, { ...node, tqGood }]
+    }))
   }
 }
-module.exports = { Coordinator, policy, normalizeResult, keys, UUID, CITIES, CARRIERS, TARGETS, CDN_ID, CDN_HOSTS, cdnProfiles, cdnBinding, bindingProfile, publicV4 }
+module.exports = { Coordinator, policy, normalizeResult, keys, UUID, CITIES, CARRIERS, TARGETS, CDN_ID, CDN_HOSTS, cdnProfiles, cdnBinding, bindingProfile, publicV4, TQ, TQ_PERIOD, TQ_TARGETS, TQ_TARGETS_V5, TQ_RANK, tallyTq, classifyTqPath, normalizeIpProfile, ipOrigin, ipSummary, ipStatus }

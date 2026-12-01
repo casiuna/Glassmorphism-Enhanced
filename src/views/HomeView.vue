@@ -266,7 +266,7 @@ const isDenseNodeGrid = computed(() => appStore.nodeViewMode === 'card' && nodeL
 const enableNodeCardTransition = computed(() => !appStore.disablePageAnimation && !isDenseNodeGrid.value)
 const reduceDenseNodeEffects = computed(() => appStore.nodeViewMode === 'card' && nodeList.value.length > denseNodePingAnimationThreshold)
 const deferNodeCards = computed(() => appStore.nodeViewMode === 'card' && nodeList.value.length > UI_CONFIG.virtualList.nodeThreshold)
-const deferredNodeCardHeight = computed(() => ({ mini: 220, compact: 270, comfortable: 310, large: 350 }[appStore.nodeCardSize]))
+const deferredNodeCardHeight = computed(() => ({ mini: 226, compact: 278, comfortable: 318, large: 358 }[appStore.nodeCardSize]))
 
 const quickControlCounts = computed<Record<HomeQuickControlKey, number>>(() => {
   let base = groupNodeList.value
@@ -554,10 +554,11 @@ const nodeCardGridClass = computed(() => {
               <div
                 v-for="(node, index) in nodeList"
                 :key="`${getNodeItemTransitionKey(node)}:${deferNodeCards ? 'deferred' : 'full'}`"
-                class="min-w-0"
+                class="min-w-0 h-full"
                 :style="getNodeItemTransitionStyle(index)"
               >
                 <DeferredRender
+                  class="h-full"
                   :enabled="deferNodeCards"
                   :idle-delay="800 + index * 70"
                   :min-height="deferredNodeCardHeight"

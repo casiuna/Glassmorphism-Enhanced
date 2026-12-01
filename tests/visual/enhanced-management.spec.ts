@@ -168,7 +168,8 @@ test('error after a committed plugin update compensates both maps and reports ac
 test('invalid existing plugin policy disables writes without deleting the source configuration', async ({ page }) => {
   const state = await fixture(page, { corrupt: true })
   await open(page)
-  await expect(page.getByRole('alert')).toContainText('策略/存储/协议异常')
+  await expect(page.getByRole('alert')).toContainText('插件策略无效')
+  await expect(page.getByRole('alert')).toContainText('未改动任何配置')
   await expect(page.getByRole('button', { name: '保存当前节点及显示设置', exact: true })).toBeDisabled()
   expect(state.config.nodes).toBe('{broken')
   expect(state.writes).toEqual([])

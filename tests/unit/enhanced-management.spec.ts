@@ -4,7 +4,7 @@ import { helperPresence, managementChanges, nodeBootstrapCommand, parseProbePoli
 const UUID = '00000000-0000-4000-8000-000000000001'
 const OTHER = '00000000-0000-4000-8000-000000000002'
 const AT = '2026-11-09T12:00:00.000Z'
-const draft = { uuid: UUID, globalEnabled: false, nodeEnabled: false, city: 'beijing', periodMinutes: 360, displayEnabled: false, ttlHours: 24, manual: { telecom: '', unicom: '', mobile: '' } }
+const draft = { uuid: UUID, globalEnabled: false, nodeEnabled: false, city: 'beijing', periodMinutes: 360, displayEnabled: false, ipProfile: false, ttlHours: 24, manual: { telecom: '', unicom: '', mobile: '' } }
 
 test('central changes preserve unrelated theme fields, other UUID policies and manual/automatic evidence', () => {
   const settings = { transitCarrierPingRules: 'KEEP_RULE', financeCurrency: 'SGD', unknownFuture: { untouched: true }, returnRouteConfig: JSON.stringify({ version: 1, nodes: { [OTHER]: { manual: { mobile: { label: '保留', updatedAt: AT } }, auto: {} } } }) }
@@ -39,7 +39,7 @@ test('adding a 201st policy is rejected before any native configuration write', 
 })
 test('strict native policy rejects names, arbitrary capabilities and too-frequent schedules', () => {
   expect(parseProbePolicy({})).toEqual({ enabled: false, nodes: {} })
-  expect(() => parseProbePolicy({ nodes: { Wendy: {} } })).toThrow()
+  expect(() => parseProbePolicy({ nodes: { Alpha: {} } })).toThrow()
   expect(() => parseProbePolicy({ nodes: { [UUID]: { enabled: true, city: 'beijing', periodMinutes: 59 } } })).toThrow()
   expect(() => parseProbePolicy({ command: 'not-allowed' })).toThrow()
 })
@@ -64,4 +64,16 @@ test('bootstrap instructions contain no credentials or remote install and refuse
 test('optimistic comparisons ignore key ordering, never actual configuration changes', () => {
   expect(stableValue({ b: { y: 1, x: 2 }, a: true })).toBe(stableValue({ a: true, b: { x: 2, y: 1 } }))
   expect(stableValue({ nodes: [UUID] })).not.toBe(stableValue({ nodes: [OTHER] }))
+})
+
+test('IP profile checkbox is stored per TQ node only', () => {
+  const tq = { ...draft, city: 'tq-tcp', periodMinutes: 20160, ipProfile: true }
+  const next = managementChanges({}, { enabled: false, nodes: '{}' }, tq)
+  expect(JSON.parse(next.plugin.nodes as string)[UUID]).toEqual({ enabled: false, city: 'tq-tcp', periodMinutes: 20160, ipProfile: true })
+  const off = managementChanges({}, { enabled: false, nodes: '{}' }, { ...tq, ipProfile: false })
+  expect(JSON.parse(off.plugin.nodes as string)[UUID].ipProfile).toBeUndefined()
+  const city = managementChanges({}, { enabled: false, nodes: '{}' }, { ...draft, ipProfile: true })
+  expect(JSON.parse(city.plugin.nodes as string)[UUID].ipProfile).toBeUndefined()
+  expect(() => parseProbePolicy({ enabled: true, nodes: JSON.stringify({ [UUID]: { enabled: true, city: 'beijing', periodMinutes: 360, ipProfile: true } }) })).toThrow()
+  expect(parseProbePolicy({ enabled: true, nodes: JSON.stringify({ [UUID]: { enabled: true, city: 'tq-tcp', ipProfile: true } }) }).nodes[UUID]!.ipProfile).toBe(true)
 })

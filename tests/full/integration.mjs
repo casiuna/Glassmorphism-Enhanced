@@ -12,7 +12,6 @@ import process from 'node:process'
 import { fileURLToPath } from 'node:url'
 import { chromium, expect } from '@playwright/test'
 
-const GIGABYTE_LABEL = /GB/
 const FORBIDDEN_CARD_RESET_INFO = /下次重置|距离重置|重置倒计时|距重置/
 const OPTIONAL_OR_EXEC_METHOD = /^(?:admin|agent)[:.].*(?:[Pp]lugin|[Tt]ask|[Ee]xec)/
 
@@ -224,7 +223,7 @@ async function main() {
       assert.equal(existsSync(join(state, 'unused-idempotent')), false)
     })
     await check('native local UUID identities; no browser token enrollment or arbitrary remote installation', async () => {
-      const one = await request('/api/admin/client/add', { name: 'Full fixture Wendy' })
+      const one = await request('/api/admin/client/add', { name: 'Full fixture Alpha' })
       const two = await request('/api/admin/client/add', { name: 'Full fixture Other' })
       client = one.payload.data ?? one.payload
       other = two.payload.data ?? two.payload
@@ -375,26 +374,14 @@ async function main() {
       await expect(page.getByRole('combobox', { name: '管理节点 UUID', exact: true })).toHaveValue(client.uuid)
       await expect(page.locator('[data-helper-status]')).toContainText('已登记，尚未轮询')
     })
-    await check('EXPLICIT synthetic metric history is inserted only into the isolated native lab; real RPC is not mocked', async () => {
-      await stop(agent)
-      // Latest-status delivery is not durable metric-store readiness. Native
-      // shutdown flushes its buffered Agent samples; restart the actual backend
-      // before reading/seeding its existing tables. Do not fabricate labels or
-      // relax seed_traffic_fixture.py's database path/schema prerequisites.
-      await stop(server)
-      start()
-      await ready()
-      const seeded = await command('python3', [join(root, 'tests/full/seed_traffic_fixture.py'), '--database', join(state, 'sqlite:/data/metrics.db'), '--node-a', client.uuid, '--node-b', other.uuid])
-      assert.equal(seeded.code, 0, seeded.stderr)
-      trafficFixture = JSON.parse(seeded.stdout)
-      assert.equal(trafficFixture.productionTouched, false)
-      assert.equal(trafficFixture.rawCountersCleared, false)
-      assert(trafficFixture.insertedRollupRows > 0)
-      writeFileSync(join(state, 'traffic-fixture-summary.json'), JSON.stringify(trafficFixture), { mode: 0o600 })
+    await check('Full leaves the separate traffic plugin uninstalled and native monitoring available', async () => {
+      assert(!(await rpc('admin:listPlugins')).some(p => p.short === 'enhanced-traffic-cycle'))
+      assert((await rpc('common:getNodesLatestStatus'))[client.uuid])
+      trafficFixture = { nodeAResetDay: 12, nodeBResetDay: 25, changedNodeAResetDay: 20 }
       await rpc('admin:editClient', { uuid: client.uuid, traffic_limit: 1024 ** 4, traffic_limit_type: 'sum' })
       await rpc('admin:editClient', { uuid: other.uuid, traffic_limit: 1024 ** 4, traffic_limit_type: 'sum' })
     })
-    await check('five-category native administrator UI persists independent UUID billing days and reads real native traffic sums', async () => {
+    await check('five-category native administrator UI persists independent dates and does not invent usage when the optional plugin is absent', async () => {
       await page.getByRole('tab', { name: '节点与卡片', exact: true }).click()
       await expect(page.getByRole('tablist', { name: 'Enhanced 主题设置分类' }).getByRole('tab')).toHaveCount(5)
       for (const [node, day] of [[client, trafficFixture.nodeAResetDay], [other, trafficFixture.nodeBResetDay]]) {
@@ -405,7 +392,7 @@ async function main() {
         await row.getByRole('button').click()
         await expect(row.getByRole('status')).toContainText('已保存并读回')
         try {
-          await expect(row.locator('[data-cycle-used]')).toHaveText(GIGABYTE_LABEL, { timeout: 15000 })
+          await expect(row.locator('[data-cycle-used]')).toHaveText('统计未连接', { timeout: 15000 })
         }
         catch (error) {
           console.error(`NATIVE_TRAFFIC_STATUS ${(await row.textContent()).slice(0, 1600)}`)
@@ -420,23 +407,20 @@ async function main() {
       assert.equal(current.displayCurrency, 'SGD')
       assert.equal(current.transitCarrierPingRules, 'KEEP_NATIVE_RELAY')
     })
-    await check('changing A recalculates only A; B usage, UUID configuration and retained counter history remain unchanged', async () => {
+    await check('changing A preserves the UUID configuration and unavailable state of B', async () => {
       const rowB = page.locator(`[data-traffic-cycle-node="${other.uuid}"]`)
       const usedB = await rowB.locator('[data-cycle-used]').textContent()
       const rowA = page.locator(`[data-traffic-cycle-node="${client.uuid}"]`)
       await rowA.locator('select').selectOption(String(trafficFixture.changedNodeAResetDay))
       await rowA.getByRole('button').click()
       await expect(rowA.getByRole('status')).toContainText('已保存并读回')
-      await expect(rowA.locator('[data-cycle-used]')).toHaveText(GIGABYTE_LABEL)
+      await expect(rowA.locator('[data-cycle-used]')).toHaveText('统计未连接')
       await expect(rowB.locator('[data-cycle-used]')).toHaveText(usedB)
       const current = (await rpc('public:getPublicSettings')).theme_settings
       const next = JSON.parse(current.trafficCycleConfig)
       assert.deepEqual(next.nodes[other.uuid], trafficConfig.nodes[other.uuid])
       assert.equal(next.nodes[client.uuid].resetDay, trafficFixture.changedNodeAResetDay)
       trafficConfig = next
-      const preserved = await command('python3', [join(root, 'tests/full/seed_traffic_fixture.py'), '--database', join(state, 'sqlite:/data/metrics.db'), '--node-a', client.uuid, '--node-b', other.uuid, '--verify', join(state, 'traffic-fixture-summary.json')])
-      assert.equal(preserved.code, 0, preserved.stderr)
-      assert.equal(JSON.parse(preserved.stdout).syntheticFixtureHistoryPreserved, true)
     })
     await check('node rename and browser reload preserve managed settings and UUID-linked cycle configuration', async () => {
       await rpc('admin:editClient', { uuid: other.uuid, name: 'Renamed billing fixture B' })
@@ -468,13 +452,13 @@ async function main() {
       await expect(page.getByRole('tab', { name: '节点与卡片', exact: true })).toHaveAttribute('aria-selected', 'true')
       await expect(page.locator(`[data-traffic-cycle-node="${client.uuid}"] select`)).toHaveValue(String(trafficConfig.nodes[client.uuid].resetDay))
     })
-    await check('guest cards consume cycle usage without exposing reset dates, countdowns or administrator controls', async () => {
+    await check('guest cards without the optional plugin show no invented cycle totals, reset dates or administrator controls', async () => {
       const guestContext = await browser.newContext()
       const guest = await guestContext.newPage()
       await guest.route(url => url.origin !== origin, route => route.abort())
       await guest.goto(origin)
-      const card = guest.getByRole('button', { name: '查看节点 Full fixture Wendy 详情', exact: true })
-      await expect(card.locator('[data-machine-traffic]')).toContainText(GIGABYTE_LABEL)
+      const card = guest.getByRole('button', { name: '查看节点 Full fixture Alpha 详情', exact: true })
+      await expect(card.locator('[data-machine-traffic]')).toContainText('统计未连接')
       await expect(card).not.toContainText(FORBIDDEN_CARD_RESET_INFO)
       await expect(guest.getByRole('button', { name: 'Enhanced 管理', exact: true })).toHaveCount(0)
       await guestContext.close()
@@ -516,7 +500,7 @@ async function main() {
         assert.deepEqual(JSON.parse((await rpc('public:getPublicSettings')).theme_settings.returnRouteConfig), routes)
         await page.setViewportSize({ width, height: 1000 })
         await page.goto(origin)
-        const card = page.getByRole('button', { name: '查看节点 Full fixture Wendy 详情', exact: true })
+        const card = page.getByRole('button', { name: '查看节点 Full fixture Alpha 详情', exact: true })
         await expect(card.locator('[data-node-user-tag]')).toHaveText('RELEASE_NATIVE_TAG')
         await expect(card.locator('[data-node-header-meta]')).toContainText('9.9')
         const line = card.locator('[data-route-summary]')
@@ -618,7 +602,7 @@ async function main() {
     await page.getByRole('button', { name: '关闭', exact: true }).click()
     await check('node rename preserves UUID policy/override/registered result and leaves the Agent config unchanged', async () => {
       const original = readFileSync(agentFile)
-      await request(`/api/admin/client/${client.uuid}/edit`, { name: 'Renamed Full fixture Wendy' })
+      await request(`/api/admin/client/${client.uuid}/edit`, { name: 'Renamed Full fixture Alpha' })
       assert(JSON.parse((await config()).nodes)[client.uuid])
       assert((await snapshot()).nodes[client.uuid].latest)
       await page.reload()

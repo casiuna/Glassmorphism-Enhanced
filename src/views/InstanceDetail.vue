@@ -443,10 +443,10 @@ const trafficProgressClass = computed(() => {
   if (p === null)
     return 'bg-muted'
   if (p >= 80)
-    return 'bg-red-500/30'
+    return 'bg-red-500'
   if (p >= 60)
-    return 'bg-amber-500/25'
-  return 'bg-emerald-500/20'
+    return 'bg-amber-500'
+  return 'bg-emerald-500'
 })
 
 const metricCards = computed<MetricCard[]>(() => appStore.detailMetricCardOrder.map(getDetailMetricCard))
@@ -692,62 +692,96 @@ const metricCards = computed<MetricCard[]>(() => appStore.detailMetricCardOrder.
           class="group h-full bg-background/50 border-none hover:bg-background transition-all rounded-md"
           content-class="pt-0"
         >
-          <div class="gap-3 grid grid-cols-2">
-            <div class="relative min-w-0 overflow-hidden rounded-sm bg-slate-500/5 p-2">
-              <div
-                v-if="hasTrafficLimit && trafficUsedPercentage !== null"
-                data-machine-progress
-                class="absolute inset-y-0 left-0 rounded-sm pointer-events-none transition-[width,background-color] duration-300 ease-out"
-                :class="trafficProgressClass"
-                :style="trafficProgressStyle"
-              />
-              <div class="relative flex flex-col gap-1.5">
-                <div class="flex gap-1 items-center text-muted-foreground">
-                  <Icon icon="icon-park-outline:transfer-data" :width="14" :height="14" />
-                  <span class="text-xs sm:text-sm">{{ trafficLabel }}</span>
-                  <Badge
-                    v-for="proto in ipSupport" :key="proto" variant="outline"
-                    class="!text-[10px] rounded text-emerald-600 border-emerald-600/25 px-1 py-0 leading-none"
-                  >
-                    {{ proto }}
-                  </Badge>
-                  <div class="flex-1" />
-                  <span class="hidden sm:block text-[11px] font-medium text-foreground/70">
-                    上行 / 下行：{{ formatBytes(trafficUp) }} / {{ formatBytes(trafficDown) }}
-                  </span>
-                </div>
-                <span class="text-xs sm:text-sm break-all" data-machine-traffic :data-traffic-basis="trafficBasis" :data-traffic-used="trafficUsed" :data-traffic-percentage="trafficUsedPercentage" :data-traffic-remaining="trafficRemaining">{{ trafficUsageText }}</span>
-                <div v-if="cycleConfigured" class="flex flex-wrap gap-x-3 text-[10px] text-muted-foreground">
-                  <span data-cycle-direction="up">周期上行 {{ cycleUp === null ? '—' : formatBytes(cycleUp) }}</span>
-                  <span data-cycle-direction="down">周期下行 {{ cycleDown === null ? '—' : formatBytes(cycleDown) }}</span>
-                </div>
-                <div class="flex flex-wrap gap-x-3 text-[10px] text-muted-foreground">
-                  <span data-machine-direction="up">累计上行 {{ formatBytes(trafficUp) }}</span>
-                  <span data-machine-direction="down">累计下行 {{ formatBytes(trafficDown) }}</span>
-                </div>
-                <span v-if="hasPeak" class="text-[10px] text-muted-foreground/80 flex items-center gap-2 leading-none">
-                  <span>近一天峰值</span>
-                  <span class="text-green-600 flex items-center gap-0.5">
-                    <Icon icon="tabler:chevron-up" width="10" height="10" />{{ formatBytesPerSecond(peakNetOut) }}
-                  </span>
-                  <span class="text-blue-600 flex items-center gap-0.5">
-                    <Icon icon="tabler:chevron-down" width="10" height="10" />{{ formatBytesPerSecond(peakNetIn) }}
-                  </span>
+          <!-- 流量：标题 → 大号用量 → 独立进度条 → 2×2 上下行明细；速率与近一天峰值归右侧 -->
+          <div data-detail-network class="grid grid-cols-1 gap-3 sm:grid-cols-[3fr_2fr]">
+            <div class="flex min-w-0 flex-col gap-2 rounded-md bg-slate-500/5 p-3" :title="trafficUsageText">
+              <div class="flex min-w-0 items-center gap-1.5 text-muted-foreground">
+                <Icon icon="icon-park-outline:transfer-data" :width="14" :height="14" class="shrink-0" />
+                <span class="whitespace-nowrap text-xs sm:text-sm">{{ trafficLabel }}</span>
+                <Badge
+                  v-for="proto in ipSupport" :key="proto" variant="outline"
+                  class="!text-[10px] shrink-0 rounded text-emerald-600 border-emerald-600/25 px-1 py-0 leading-none"
+                >
+                  {{ proto }}
+                </Badge>
+                <span v-if="hasTrafficLimit && trafficUsedPercentage !== null" class="ml-auto shrink-0 text-xs font-medium tabular-nums text-foreground/80">
+                  {{ trafficUsedPercentage.toFixed(1) }}%
                 </span>
               </div>
+
+              <div class="flex min-w-0 flex-wrap items-baseline gap-x-2 gap-y-0.5">
+                <span class="tabular-nums" data-machine-traffic :data-traffic-basis="trafficBasis" :data-traffic-used="trafficUsed" :data-traffic-percentage="trafficUsedPercentage" :data-traffic-remaining="trafficRemaining">
+                  <span class="text-base font-semibold sm:text-lg">{{ trafficUsed === null ? trafficLabel : formatBytes(trafficUsed) }}</span>
+                  <span class="whitespace-nowrap text-xs text-muted-foreground"> / {{ hasTrafficLimit ? formatBytes(data?.traffic_limit ?? 0) : '∞' }}</span>
+                </span>
+                <span v-if="trafficRemaining !== null" class="whitespace-nowrap text-xs text-muted-foreground tabular-nums">剩余 {{ formatBytes(trafficRemaining) }}</span>
+              </div>
+
+              <div v-if="hasTrafficLimit && trafficUsedPercentage !== null" class="h-1.5 w-full overflow-hidden rounded-full bg-slate-500/15">
+                <div
+                  data-machine-progress
+                  class="h-full rounded-full transition-[width,background-color] duration-300 ease-out"
+                  :class="trafficProgressClass"
+                  :style="trafficProgressStyle"
+                />
+              </div>
+
+              <dl class="grid grid-cols-2 gap-x-4 gap-y-1 text-[11px]">
+                <template v-if="cycleConfigured">
+                  <div class="flex min-w-0 items-center justify-between gap-2" data-cycle-direction="up">
+                    <dt class="whitespace-nowrap text-muted-foreground">
+                      周期上行
+                    </dt>
+                    <dd class="whitespace-nowrap font-medium tabular-nums">
+                      {{ cycleUp === null ? '—' : formatBytes(cycleUp) }}
+                    </dd>
+                  </div>
+                  <div class="flex min-w-0 items-center justify-between gap-2" data-cycle-direction="down">
+                    <dt class="whitespace-nowrap text-muted-foreground">
+                      周期下行
+                    </dt>
+                    <dd class="whitespace-nowrap font-medium tabular-nums">
+                      {{ cycleDown === null ? '—' : formatBytes(cycleDown) }}
+                    </dd>
+                  </div>
+                </template>
+                <div class="flex min-w-0 items-center justify-between gap-2" data-machine-direction="up">
+                  <dt class="whitespace-nowrap text-muted-foreground">
+                    累计上行
+                  </dt>
+                  <dd class="whitespace-nowrap font-medium tabular-nums">
+                    {{ formatBytes(trafficUp) }}
+                  </dd>
+                </div>
+                <div class="flex min-w-0 items-center justify-between gap-2" data-machine-direction="down">
+                  <dt class="whitespace-nowrap text-muted-foreground">
+                    累计下行
+                  </dt>
+                  <dd class="whitespace-nowrap font-medium tabular-nums">
+                    {{ formatBytes(trafficDown) }}
+                  </dd>
+                </div>
+              </dl>
             </div>
-            <div class="min-w-0 flex flex-col gap-1 rounded-sm bg-slate-500/5 p-2">
-              <div class="flex gap-1 items-center text-muted-foreground">
+
+            <div class="flex min-w-0 flex-col gap-2 rounded-md bg-slate-500/5 p-3">
+              <div class="flex items-center gap-1.5 text-muted-foreground">
                 <Icon icon="icon-park-outline:dashboard-one" :width="14" :height="14" />
                 <span class="text-xs sm:text-sm">网络速率</span>
               </div>
-              <span class="text-xs sm:text-sm break-all flex flex-row flex-wrap items-center gap-1">
-                <Icon icon="tabler:chevron-up" width="12" height="12" />
-                {{ formatBytesPerSecond(data?.net_out ?? 0) }}
-                <span class="px-0.5" />
-                <Icon icon="tabler:chevron-down" width="12" height="12" />
-                {{ formatBytesPerSecond(data?.net_in ?? 0) }}
-              </span>
+              <div class="grid grid-cols-2 gap-2 sm:grid-cols-1">
+                <span class="flex items-center gap-1 whitespace-nowrap text-base font-semibold tabular-nums text-success">
+                  <Icon icon="tabler:arrow-up" width="14" height="14" class="shrink-0" />{{ formatBytesPerSecond(data?.net_out ?? 0) }}
+                </span>
+                <span class="flex items-center gap-1 whitespace-nowrap text-base font-semibold tabular-nums text-info">
+                  <Icon icon="tabler:arrow-down" width="14" height="14" class="shrink-0" />{{ formatBytesPerSecond(data?.net_in ?? 0) }}
+                </span>
+              </div>
+              <div v-if="hasPeak" class="mt-auto flex flex-wrap items-center gap-x-3 gap-y-0.5 border-t border-slate-500/15 pt-2 text-[11px] text-muted-foreground">
+                <span>近一天峰值</span>
+                <span class="flex items-center gap-0.5 tabular-nums text-success"><Icon icon="tabler:chevron-up" width="10" height="10" />{{ formatBytesPerSecond(peakNetOut) }}</span>
+                <span class="flex items-center gap-0.5 tabular-nums text-info"><Icon icon="tabler:chevron-down" width="10" height="10" />{{ formatBytesPerSecond(peakNetIn) }}</span>
+              </div>
             </div>
           </div>
         </CardX>

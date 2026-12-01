@@ -7,12 +7,12 @@ import { formatBytesWithConfig } from '@/utils/helper'
 
 const props = defineProps<{ node: NodeData }>()
 const app = useAppStore()
-const { up, down, used, percentage, remaining, label, available, basis } = useNodeTraffic(() => props.node)
+const { up, down, used, percentage, remaining, label, available, basis, machineUp, machineDown, detail } = useNodeTraffic(() => props.node)
 const bytes = (value: number | null | undefined) => value === null ? '—' : formatBytesWithConfig(value ?? 0, app.byteDecimals)
 </script>
 
 <template>
-  <div class="group min-w-0" :title="`${label}${basis === 'machine-cumulative' ? '（累计参考，非周期配额）' : ''} · ↑ ${bytes(up)} / ↓ ${bytes(down)}${remaining === null ? '' : ` · 剩余 ${bytes(remaining)}`}`" data-machine-traffic :data-traffic-basis="basis" :data-traffic-used="used" :data-traffic-percentage="percentage" :data-traffic-remaining="remaining">
+  <div class="group min-w-0" :title="`${label}${basis === 'machine-cumulative' ? '（累计参考，非周期配额）' : ''} · ↑ ${bytes(up)} / ↓ ${bytes(down)}${remaining === null ? '' : ` · 剩余 ${bytes(remaining)}`}${available ? '' : ` · ${detail} · 机器累计（非本周期）↑ ${bytes(machineUp)} / ↓ ${bytes(machineDown)}`}`" data-machine-traffic :data-traffic-basis="basis" :data-traffic-used="used" :data-traffic-percentage="percentage" :data-traffic-remaining="remaining">
     <div class="w-full space-y-1">
       <div class="truncate text-[11px] font-medium text-foreground/75">
         <span class="inline group-hover:hidden">{{ basis === 'machine-cumulative' ? '累计 ' : '' }}{{ percentage !== null ? `${percentage.toFixed(1)}%` : available && node.traffic_limit <= 0 ? '∞' : label }}</span>

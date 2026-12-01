@@ -7,8 +7,10 @@ import { parseReturnRouteConfig, serializeReturnRoutes } from '@/utils/returnRou
 export const PROBE_SHORT = 'enhanced-route-probe'
 export const THEME_SHORT = 'Enhanced'
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i
-export const PROBE_CITIES = ['beijing', 'shanghai', 'guangzhou', 'hubei', CDN_ID] as const
-export interface NodeProbePolicy { enabled: boolean, city: string, periodMinutes: number }
+export const TQ_CITY = 'tq-tcp'
+export const TQ_PERIOD = 20160
+export const PROBE_CITIES = [TQ_CITY, 'beijing', 'shanghai', 'guangzhou', 'hubei', CDN_ID] as const
+export interface NodeProbePolicy { enabled: boolean, city: string, periodMinutes: number, ipProfile?: boolean }
 export interface ProbePolicy { enabled: boolean, nodes: Record<string, NodeProbePolicy>, cdnTargets?: ReturnType<typeof parseCdnProfiles> }
 export interface ManagementDraft {
   uuid: string
@@ -18,6 +20,8 @@ export interface ManagementDraft {
   periodMinutes: number
   ttlHours: number
   displayEnabled: boolean
+  /** TQ only: also look up IP quality/type (ip.net.coffee) in the same job. */
+  ipProfile: boolean
   manual: Record<ReturnCarrier, string>
 }
 
@@ -34,14 +38,16 @@ export function stableValue(value: unknown): string {
   return JSON.stringify(value) ?? 'null'
 }
 export function parseProbePolicy(raw: Record<string, unknown>): ProbePolicy {
-  const nodes = record(typeof raw.nodes === 'string' ? JSON.parse(raw.nodes) : raw.nodes ?? {})
+  const nodes = { ...record(typeof raw.nodes === 'string' ? JSON.parse(raw.nodes) : raw.nodes ?? {}) }
   const cdnTargets = parseCdnProfiles(raw.cdnTargets)
   if (Object.keys(nodes).length > 200 || Object.keys(raw).some(k => !['enabled', 'nodes', 'cdnTargets'].includes(k)))
     throw new Error('插件配置不兼容，需在官方后台检查')
   for (const [uuid, value] of Object.entries(nodes)) {
     const node = record(value)
-    if (!UUID.test(uuid) || typeof node.enabled !== 'boolean' || !PROBE_CITIES.includes(node.city as typeof PROBE_CITIES[number]) || !Number.isInteger(node.periodMinutes) || Number(node.periodMinutes) < 60 || Number(node.periodMinutes) > 10080 || Object.keys(node).some(k => !['enabled', 'city', 'periodMinutes'].includes(k)))
-      throw new Error('插件策略需要有效 UUID、固定城市及 60–10080 分钟周期')
+    const periodMinutes = node.city === TQ_CITY ? node.periodMinutes ?? TQ_PERIOD : node.periodMinutes
+    if (!UUID.test(uuid) || typeof node.enabled !== 'boolean' || !PROBE_CITIES.includes(node.city as typeof PROBE_CITIES[number]) || !Number.isInteger(periodMinutes) || Number(periodMinutes) < 60 || Number(periodMinutes) > (node.city === TQ_CITY ? TQ_PERIOD : 10080) || (node.ipProfile !== undefined && (typeof node.ipProfile !== 'boolean' || node.city !== TQ_CITY)) || Object.keys(node).some(k => !['enabled', 'city', 'periodMinutes', 'ipProfile'].includes(k)))
+      throw new Error('插件策略需要有效 UUID、固定目标及合法周期（TQ 最长 20160 分钟）')
+    nodes[uuid] = { ...node, periodMinutes }
     if (node.city === CDN_ID && !cdnTargets[CDN_ID])
       throw new Error('请先在 Plugin 和 Helper 本地双端配置 CDN 白名单')
   }
@@ -49,7 +55,7 @@ export function parseProbePolicy(raw: Record<string, unknown>): ProbePolicy {
 }
 export function managementChanges(settings: Record<string, unknown>, config: Record<string, unknown>, draft: ManagementDraft, at = new Date().toISOString()) {
   const policy = parseProbePolicy(config)
-  if (!UUID.test(draft.uuid) || !PROBE_CITIES.includes(draft.city as typeof PROBE_CITIES[number]) || !Number.isInteger(draft.periodMinutes) || draft.periodMinutes < 60 || draft.periodMinutes > 10080 || !Number.isInteger(draft.ttlHours) || draft.ttlHours < 1 || draft.ttlHours > 168)
+  if (!UUID.test(draft.uuid) || !PROBE_CITIES.includes(draft.city as typeof PROBE_CITIES[number]) || !Number.isInteger(draft.periodMinutes) || draft.periodMinutes < 60 || draft.periodMinutes > (draft.city === TQ_CITY ? TQ_PERIOD : 10080) || !Number.isInteger(draft.ttlHours) || draft.ttlHours < 1 || draft.ttlHours > 168)
     throw new Error('请检查节点 UUID、城市、周期或 TTL')
   const parsed = parseReturnRouteConfig(settings.returnRouteConfig)
   if (parsed.error)
@@ -67,18 +73,20 @@ export function managementChanges(settings: Record<string, unknown>, config: Rec
   }
   document.nodes[draft.uuid] = node
   const serialized = serializeReturnRoutes(document)
-  const plugin = { ...config, enabled: draft.globalEnabled, nodes: JSON.stringify({ ...policy.nodes, [draft.uuid]: { enabled: draft.nodeEnabled, city: draft.city, periodMinutes: draft.periodMinutes } }) }
+  const plugin = { ...config, enabled: draft.globalEnabled, nodes: JSON.stringify({ ...policy.nodes, [draft.uuid]: { enabled: draft.nodeEnabled, city: draft.city, periodMinutes: draft.periodMinutes, ...(draft.city === TQ_CITY && draft.ipProfile ? { ipProfile: true } : {}) } }) }
   parseProbePolicy(plugin)
   return {
     theme: { ...settings, returnRoutesVisible: draft.displayEnabled, returnRouteAutoEnabled: draft.displayEnabled, returnRouteCompanionEnabled: draft.displayEnabled, returnRouteTtlHours: draft.ttlHours, returnRouteConfig: serialized },
     plugin,
   }
 }
-export function helperPresence(node: ProbeNode | undefined, now: number): string {
+export function helperPresence(node: ProbeNode | undefined, now: number, scheduled = false): string {
   if (!node?.seenAt)
     return node?.registeredAt ? 'Helper 已登记，尚未轮询' : '未登记 Helper'
-  if (node.seenAt > now + 60000 || now - node.seenAt > 90000)
+  if (node.seenAt > now + 60000 || now - node.seenAt > (scheduled ? 660000 : 90000))
     return 'Helper 离线或心跳已过期'
+  if (scheduled)
+    return 'Helper 最近已按计划轮询'
   return node.helperVersion ? 'Helper 在线' : '旧版 Helper 在线（版本未上报）'
 }
 export function nodeBootstrapCommand(panel: string, uuid: string): string {

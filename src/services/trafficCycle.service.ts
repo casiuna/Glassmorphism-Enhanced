@@ -3,12 +3,56 @@ import type { TrafficCycleSnapshot } from '@/utils/trafficCycle'
 import { shallowRef } from 'vue'
 import { getAuthSession } from '@/services/auth.service'
 import { requestManager } from '@/services/request.service'
-import { getSharedRpc } from '@/utils/rpc'
-import { isNodeUUID, resolveTrafficMetrics, TRAFFIC_METRICS, trafficPeriod, trafficSnapshot, validResetDay } from '@/utils/trafficCycle'
+import { isNodeUUID, readTrafficCounter, trafficPeriod, trafficSnapshot, validResetDay } from '@/utils/trafficCycle'
 
-interface Entry { value: ShallowRef<TrafficCycleSnapshot>, refs: number, timer?: ReturnType<typeof setInterval>, requestKey?: string, refreshing: boolean }
+interface Entry { uuid: string, day: number, admin: boolean, value: ShallowRef<TrafficCycleSnapshot>, refs: number }
 const entries = new Map<string, Entry>()
-const REFRESH_MS = 30000
+let timer: ReturnType<typeof setInterval> | undefined
+let lastRefresh = 0
+let pending: { admin: boolean, done: Promise<void> } | undefined
+const ROOT = '/api/enhanced-traffic-cycle/v1'
+
+/** One small snapshot request for all visible counters, independent of node count. */
+export function refreshTrafficCycles(force = false): Promise<void> {
+  const admin = getAuthSession().authenticated
+  if (pending) {
+    const current = pending
+    // A snapshot begun for the prior auth state must not be applied to newly
+    // subscribed cards. Fetch their view as soon as the prior request settles.
+    return force || current.admin !== admin ? current.done.then(() => refreshTrafficCycles(force)) : current.done
+  }
+  lastRefresh = Date.now()
+  const done = (async () => {
+    try {
+      const data = await requestManager.run(`traffic-counter:${admin ? 'admin' : 'public'}`, async (signal) => {
+        const response = await fetch(`${ROOT}/${force && admin ? 'sync' : 'snapshot'}`, {
+          method: force && admin ? 'POST' : 'GET',
+          credentials: 'same-origin',
+          headers: { 'X-Enhanced-Traffic': '1' },
+          signal,
+        })
+        if (!response.ok)
+          throw new Error('周期统计未连接；请启用 Enhanced Traffic Cycle 插件')
+        const text = await response.text()
+        if (text.length > 4194304)
+          throw new Error('周期统计响应过大')
+        return JSON.parse(text) as unknown
+      }, { retryAttempts: 0, timeout: 10000 })
+      for (const entry of entries.values()) {
+        if (entry.admin === admin && getAuthSession().authenticated === admin)
+          entry.value.value = readTrafficCounter(data, entry.uuid, entry.day)
+      }
+    }
+    catch {
+      for (const entry of entries.values()) {
+        if (entry.admin === admin && getAuthSession().authenticated === admin)
+          entry.value.value = trafficSnapshot('error', trafficPeriod(entry.day), Date.now(), '周期统计未连接；请启用 Enhanced Traffic Cycle 插件')
+      }
+    }
+  })().finally(() => { pending = undefined })
+  pending = { admin, done }
+  return done
+}
 
 export function subscribeTrafficCycle(uuid: string, resetDay: number): { snapshot: ShallowRef<TrafficCycleSnapshot>, release: () => void } {
   if (!isNodeUUID(uuid) || !validResetDay(resetDay))
@@ -17,51 +61,25 @@ export function subscribeTrafficCycle(uuid: string, resetDay: number): { snapsho
   const key = `${admin ? 'admin' : 'public'}:${uuid}:${resetDay}`
   let entry = entries.get(key)
   if (!entry) {
-    const now = Date.now()
-    entry = { value: shallowRef(trafficSnapshot('loading', trafficPeriod(resetDay, now), now, '正在读取周期历史')), refs: 0, refreshing: false }
+    entry = { uuid, day: resetDay, admin, value: shallowRef(trafficSnapshot('loading', trafficPeriod(resetDay), Date.now(), '正在读取周期计数')), refs: 0 }
     entries.set(key, entry)
   }
   const state = entry
-  async function refresh() {
-    if (!state.refs || state.refreshing || getAuthSession().authenticated !== admin)
-      return
-    state.refreshing = true
-    const now = Date.now()
-    const period = trafficPeriod(resetDay, now)
-    // This key includes identity, permission scope, calendar boundary and query
-    // end. No node can reuse another node's baseline or reset its ledger.
-    const end = Math.min(now, period.end)
-    const requestKey = `traffic-cycle:${key}:${period.start}:${end}`
-    state.requestKey = requestKey
-    if (state.value.value.period.start !== period.start)
-      state.value.value = trafficSnapshot('loading', period, now, '正在读取新周期历史')
-    try {
-      const result = await requestManager.run(requestKey, signal => getSharedRpc().getClient().call('public:queryMetrics', {
-        entity_id: uuid,
-        metric_keys: [...TRAFFIC_METRICS],
-        start: new Date(period.start - 3600000).toISOString(),
-        // Native timestamp queries can include their end; exclude the endpoint
-        // explicitly rather than counting the same boundary in both periods.
-        end: new Date(end - 1).toISOString(),
-        aggregation_by_metric: { 'traffic.up': 'sum', 'traffic.down': 'sum', 'net.total.up': 'last', 'net.total.down': 'last' },
-        max_points: 4096,
-        fill_empty: false,
-      }, signal), { retryAttempts: 0, timeout: 20000 })
-      if (state.refs && getAuthSession().authenticated === admin)
-        state.value.value = resolveTrafficMetrics(result, uuid, period, end)
-    }
-    catch {
-      if (state.refs && getAuthSession().authenticated === admin)
-        state.value.value = trafficSnapshot('error', period, now, '无法读取原生流量历史；未用累计量冒充周期配额')
-    }
-    finally {
-      state.refreshing = false
-    }
-  }
   state.refs++
-  if (state.refs === 1) {
-    void refresh()
-    state.timer = setInterval(() => void refresh(), REFRESH_MS)
+  void refreshTrafficCycles()
+  if (!timer) {
+    timer = setInterval(() => {
+      const now = Date.now()
+      for (const e of entries.values()) {
+        const current = e.value.value
+        // Display the new empty cycle at midnight while the next server read
+        // arrives. The server owns and persists the actual reset and baseline.
+        if (current.status === 'ready' && now >= current.period.end)
+          e.value.value = { status: 'ready', period: trafficPeriod(e.day, now), asOf: now, up: 0, down: 0, reason: '新周期开始，等待下一次累计更新', diagnostic: 'ready' }
+      }
+      if (now - lastRefresh >= 30000)
+        void refreshTrafficCycles()
+    }, 1000)
   }
   let released = false
   return {
@@ -70,12 +88,12 @@ export function subscribeTrafficCycle(uuid: string, resetDay: number): { snapsho
       if (released)
         return
       released = true
-      state.refs--
-      if (!state.refs) {
-        clearInterval(state.timer)
-        if (state.requestKey)
-          requestManager.abort(state.requestKey)
+      if (--state.refs === 0)
         entries.delete(key)
+      if (!entries.size) {
+        clearInterval(timer)
+        timer = undefined
+        requestManager.abort(`traffic-counter:${admin ? 'admin' : 'public'}`)
       }
     },
   }

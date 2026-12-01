@@ -55,20 +55,20 @@ for (const [carrier, asn, label] of [
   ['telecom', 23764, 'CTGNET'],
   ['unicom', 4837, '4837'],
   ['unicom', 9929, '9929'],
-  ['unicom', 10099, '10099 / CUG'],
+  ['unicom', 10099, '10099'],
   ['mobile', 9808, 'CMNET'],
   ['mobile', 58453, 'CMI'],
   ['mobile', 58807, 'CMIN2'],
 ] as const) {
   test(`ASN fixture classification ${carrier}/${asn} => ${label}`, () => {
-    expect(classifyReturnRoute(carrier, [{ ttl: 2, asns: [asn] }, { ttl: 3, asns: [asn] }], true)).toMatchObject({ label, confidence: 'observed' })
+    expect(classifyReturnRoute(carrier, [{ ttl: 1, asns: [asn] }, { ttl: 2, asns: [asn] }], true)).toMatchObject({ label, confidence: 'observed' })
   })
 }
 
-test('CN2 never proves GIA from an ASN alone; GT/mixed candidates retain evidence', () => {
-  expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4809] }], true)).toMatchObject({ confidence: 'uncertain', label: 'CN2（不确定）' })
-  expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4809] }, { ttl: 2, asns: [4809] }], true)).toMatchObject({ confidence: 'uncertain', label: 'CN2（GIA 候选，未认证）' })
-  expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4134] }, { ttl: 2, asns: [4809] }], true).label).toContain('GT 候选')
+test('CN2 never proves GIA or GT from ASN observations; mixed evidence stays ordered', () => {
+  expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4809] }], true)).toMatchObject({ confidence: 'uncertain', label: 'CN2（部分观测）' })
+  expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4809] }, { ttl: 2, asns: [4809] }], true)).toMatchObject({ confidence: 'observed', label: 'CN2' })
+  expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4134] }, { ttl: 2, asns: [4809] }], true).label).toBe('163 → CN2 混合')
   const mixed = classifyReturnRoute('telecom', [{ ttl: 1, asns: [4809] }, { ttl: 2, asns: [23764] }], true)
   expect(mixed.label).toContain('CTGNET')
   expect(mixed.label).not.toContain('163')
@@ -76,8 +76,8 @@ test('CN2 never proves GIA from an ASN alone; GT/mixed candidates retain evidenc
 })
 
 test('carriers stay independent and mixed lines are not converted from Ping RTT', () => {
-  expect(classifyReturnRoute('unicom', [{ ttl: 2, asns: [10099] }, { ttl: 4, asns: [9929] }], true).confidence).toBe('mixed')
-  expect(classifyReturnRoute('mobile', [{ ttl: 1, asns: [4809] }, { ttl: 2, asns: [4809] }], true).label).toBe('未知')
+  expect(classifyReturnRoute('unicom', [{ ttl: 2, asns: [10099] }, { ttl: 4, asns: [9929] }], true)).toMatchObject({ confidence: 'uncertain', label: '10099 → 9929 混合（部分观测）' })
+  expect(classifyReturnRoute('mobile', [{ ttl: 1, asns: [4809] }, { ttl: 2, asns: [4809] }], true).label).toBe('CN2')
   const data = config({ manual: { mobile: { label: '手动线路', updatedAt: null } } })
   expect(resolveReturnRoutes(data, UUID, true, Number.NaN, NOW).map(entry => entry.status)).toEqual(['not-detected', 'not-detected', 'manual'])
 })
@@ -85,7 +85,7 @@ test('carriers stay independent and mixed lines are not converted from Ping RTT'
 for (const [name, value] of [
   ['bad JSON', '{malformed-private-data'],
   ['unknown version', { version: 9, nodes: {} }],
-  ['name instead of UUID', { version: 1, nodes: { Wendy: {} } }],
+  ['name instead of UUID', { version: 1, nodes: { Alpha: {} } }],
   ['oversized input', ' '.repeat(262145)],
   ['wrong carrier', { version: 1, nodes: { [UUID]: { manual: { CT: { label: 'typo' } } } } }],
   ['empty label', { version: 1, nodes: { [UUID]: { manual: { telecom: { label: '' } } } } }],

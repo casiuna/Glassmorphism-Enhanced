@@ -2,7 +2,7 @@
 import type { ReturnHop } from '@/utils/returnRouteClassification'
 
 export type ProbeProtocol = 'udp' | 'tcp'
-export interface AsnLookup { enabled: boolean, queries: number, cacheHits: number, failures: number }
+export interface AsnLookup { enabled: boolean, queries: number, cacheHits: number, failures: number, queryFailures?: number, notQueried?: number, budgetExhausted?: number }
 const V4_PART = /^(?:0|[1-9]\d{0,2})$/
 const HINTS = { CN2: '59.43.', 163: '202.97.', CMI: '223.120.' }
 export function isProbeIPv4(ip: unknown): ip is string {
@@ -30,8 +30,12 @@ export function parseHopEvidence(value: Record<string, unknown>, base: ReturnHop
   return { ...base, ips: [...ips], asnSource: source as ReturnHop['asnSource'], ...(hints ? { prefixHints: [...hints as NonNullable<ReturnHop['prefixHints']>] } : {}) }
 }
 export function parseAsnLookup(value: unknown): AsnLookup {
-  evidenceKeys(value, ['enabled', 'queries', 'cacheHits', 'failures'])
+  const diagnostics = ['queryFailures', 'notQueried', 'budgetExhausted'] as const
+  evidenceKeys(value, ['enabled', 'queries', 'cacheHits', 'failures', ...diagnostics])
   if (typeof value.enabled !== 'boolean' || !['queries', 'cacheHits', 'failures'].every(k => typeof value[k] === 'number' && Number.isInteger(value[k]) && Number(value[k]) >= 0 && Number(value[k]) <= 80) || (!value.enabled && ['queries', 'cacheHits', 'failures'].some(k => value[k] !== 0)))
     throw new Error('外部 ASN 查询统计无效')
-  return { enabled: value.enabled, queries: Number(value.queries), cacheHits: Number(value.cacheHits), failures: Number(value.failures) }
+  const hasDiagnostics = diagnostics.some(k => value[k] !== undefined)
+  if (hasDiagnostics && (!diagnostics.every(k => typeof value[k] === 'number' && Number.isInteger(value[k]) && Number(value[k]) >= 0 && Number(value[k]) <= 80 && (value.enabled || value[k] === 0)) || Number(value.queryFailures) + Number(value.notQueried) !== value.failures || Number(value.budgetExhausted) > Number(value.notQueried)))
+    throw new Error('外部 ASN 查询诊断统计无效')
+  return { enabled: value.enabled, queries: Number(value.queries), cacheHits: Number(value.cacheHits), failures: Number(value.failures), ...(hasDiagnostics ? { queryFailures: Number(value.queryFailures), notQueried: Number(value.notQueried), budgetExhausted: Number(value.budgetExhausted) } : {}) }
 }

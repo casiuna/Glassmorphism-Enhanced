@@ -21,7 +21,7 @@ const groups = computed(() => app.privateFeaturesAllowed && props.routes ? proto
     </p>
     <div v-for="group in groups" :key="group.carrier" :data-protocol-carrier="group.carrier" class="min-w-0 space-y-2">
       <p class="font-medium" :data-protocol-comparison="group.summary.protocolState">
-        {{ RETURN_CARRIER_NAMES[group.carrier] }}：{{ group.summary.protocolState === 'different' ? 'TCP/UDP 路径不同（未合并）' : group.summary.protocolState === 'same' ? 'TCP/UDP 路径一致（非认证）' : group.summary.protocolState === 'single' ? '单协议采集' : '部分失败或过期，待复核' }}
+        {{ RETURN_CARRIER_NAMES[group.carrier] }}：{{ group.summary.protocolState === 'different' ? 'TCP/UDP 骨干分歧或目标不同（未合并）' : group.summary.protocolState === 'same' ? 'TCP/UDP 已观测骨干一致（非完整路径认证）' : group.summary.protocolState === 'single' ? '仅单协议观测' : '部分证据，保留已知协议结果' }}
       </p>
       <details v-for="row in group.rows" :key="row.protocol" :data-protocol-trace="row.protocol" :data-probe-status="row.trace.status ?? 'unknown'" class="min-w-0 rounded border border-border/40 p-2">
         <summary class="cursor-pointer break-words">
@@ -31,7 +31,7 @@ const groups = computed(() => app.privateFeaturesAllowed && props.routes ? proto
           采集状态 {{ row.trace.status ?? 'unknown' }} · {{ row.display.detail }} · 目标 {{ row.trace.target }} · {{ row.trace.reachedTarget ? '已到达目标 IP（不代表服务可用）' : '未确认到达目标' }}
         </p>
         <p class="my-2 text-muted-foreground" data-asn-lookup>
-          {{ row.trace.asnLookup?.enabled ? 'Team Cymru 已启用（节点本地同意）' : 'Team Cymru 未启用' }} · 查询 {{ row.trace.asnLookup?.queries ?? 0 }} / 缓存 {{ row.trace.asnLookup?.cacheHits ?? 0 }} / 失败或预算不足 {{ row.trace.asnLookup?.failures ?? 0 }}
+          {{ row.trace.asnLookup?.enabled ? 'Team Cymru 已启用（节点本地同意）' : 'Team Cymru 未启用' }} · 查询 {{ row.trace.asnLookup?.queries ?? 0 }} / 缓存 {{ row.trace.asnLookup?.cacheHits ?? 0 }} / {{ row.trace.asnLookup?.queryFailures === undefined ? `旧版未区分失败或未查询 ${row.trace.asnLookup?.failures ?? 0}` : `查询失败 ${row.trace.asnLookup.queryFailures} / 未查询 ${row.trace.asnLookup.notQueried}（预算用尽 ${row.trace.asnLookup.budgetExhausted}）` }}
         </p>
         <p v-if="row.trace.cdn" class="my-2 break-all text-muted-foreground" data-cdn-evidence>
           CDN {{ row.trace.cdn.hostname }} · {{ row.trace.cdn.selectedIPv4 }}:{{ row.trace.cdn.port }} · DNS {{ returnRouteTime(row.trace.cdn.resolvedAt) }} · 命令退出码 {{ row.trace.cdn.exitCode ?? '未启动' }} · 执行状态 {{ row.trace.cdn.executionStatus }} · 原始 SHA256 {{ row.trace.cdn.rawSha256 }}

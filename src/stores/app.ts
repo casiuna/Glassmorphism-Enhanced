@@ -8,6 +8,7 @@ import { computed, ref, watch } from 'vue'
 import { getAuthSession, requirePermission, setAuthSessionFromLogin, verifyLogin } from '@/services/auth.service'
 
 import { parseReturnRouteConfig } from '@/utils/returnRoutes'
+import { parseServicePingTargets } from '@/utils/servicePing'
 import { parseTrafficCycleConfig } from '@/utils/trafficCycle'
 import { parseTransitCarrierPingRules } from '@/utils/transitCarrierPing'
 
@@ -925,6 +926,7 @@ const useAppStore = defineStore('app', () => {
   const returnRouteTtlHours = computed(() => readNumberSetting(themeSettings.value, 'returnRouteTtlHours', 24, 1, 168))
   const transitCarrierPingEnabled = computed(() => readBooleanSetting(themeSettings.value, 'transitCarrierPingEnabled', false))
   const transitCarrierPingRules = computed(() => parseTransitCarrierPingRules(themeSettings.value.transitCarrierPingRules))
+  const servicePingTargets = computed(() => parseServicePingTargets(themeSettings.value.servicePingTargets))
   const visitorAuditSupported = computed(() => typeof publicSettings.value?.visitor_audit_enabled === 'boolean')
   const visitorAuditEnabled = computed(() => publicSettings.value?.visitor_audit_enabled === true)
 
@@ -1200,6 +1202,9 @@ const useAppStore = defineStore('app', () => {
   const exportSecondaryPassword = computed<string>(() => readStringSetting(themeSettings.value, 'exportSecondaryPassword'))
 
   const disablePageAnimation = computed<boolean>(() => readBooleanSetting(themeSettings.value, 'disablePageAnimation', false))
+  // Optical vertical nudge (px) for the carrier dots; user-tunable because glyph metrics vary by font.
+  const routeDotOffset = computed<number>(() => readNumberSetting(themeSettings.value, 'routeDotOffset', 0.5, -3, 3))
+  const pingDotOffset = computed<number>(() => readNumberSetting(themeSettings.value, 'pingDotOffset', 0.5, -3, 3))
 
   // 计算属性：自定义背景配置
   const backgroundEnabled = computed<boolean>(() => readBooleanSetting(themeSettings.value, 'backgroundEnabled', false))
@@ -1354,6 +1359,7 @@ const useAppStore = defineStore('app', () => {
     visitorAuditEnabled,
     transitCarrierPingEnabled,
     transitCarrierPingRules,
+    servicePingTargets,
     homeQuickControlsEnabled,
     homeQuickControlOrder,
     nodeListMetadataEnabled,
@@ -1382,6 +1388,8 @@ const useAppStore = defineStore('app', () => {
     providerAliases,
     exportSecondaryPassword,
     disablePageAnimation,
+    routeDotOffset,
+    pingDotOffset,
     backgroundEnabled,
     backgroundType,
     lightBackgroundUrl,

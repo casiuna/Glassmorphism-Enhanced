@@ -19,6 +19,7 @@ export interface VisualFixtureOptions {
   themeShort?: string
   userTags?: string
   firstNodeName?: string
+  firstNodeUuid?: string
   themeSettings?: Record<string, unknown>
   transit?: boolean
   transitEnabled?: boolean
@@ -73,7 +74,7 @@ function uuidFor(index: number): string {
 function buildClients(options: VisualFixtureOptions = {}) {
   return Object.fromEntries(Array.from({ length: 12 }, (_, index) => {
     const fixture = REGION_FIXTURES[index % REGION_FIXTURES.length]
-    const uuid = uuidFor(index)
+    const uuid = index === 0 ? options.firstNodeUuid ?? uuidFor(index) : uuidFor(index)
     return [uuid, {
       uuid,
       name: options.firstNodeName !== undefined && index === 0
@@ -416,6 +417,10 @@ async function handleRpc(route: Route, clientFixtures = clients, options: Visual
       }
       if (options.relayOffline)
         result = { ...(result as Record<string, unknown>), [uuidFor(1)]: { ...(result as Record<string, Record<string, unknown>>)[uuidFor(1)], online: false } }
+      if (options.firstNodeUuid) {
+        const { [uuidFor(0)]: first, ...others } = result as Record<string, Record<string, unknown>>
+        result = { ...others, [options.firstNodeUuid]: { ...first, uuid: options.firstNodeUuid } }
+      }
       break
     case 'common:getNodeRecentStatus':
       result = { count: 48, records: buildRecords(uuid) }

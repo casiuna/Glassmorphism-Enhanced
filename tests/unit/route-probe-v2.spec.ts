@@ -52,32 +52,33 @@ test('different paths remain an explicit unknown result; identical paths are not
   const merged = withProbeResults({ version: 1, nodes: {} }, UUID, parseProbeSnapshot(snapshot()))
   const initial = resolveReturnRoutes(merged, UUID, true, 24, NOW)
   const telecom = protocolRouteDisplay(UUID, initial[0]!, node.protocols!.telecom!, 24, NOW)
-  expect(telecom).toMatchObject({ status: 'unknown', protocolState: 'different', label: 'TCP/UDP 路径不同', source: 'fixture' })
-  expect(compactReturnRoute(telecom)).toBe('协议分歧')
+  expect(telecom).toMatchObject({ status: 'unknown', protocolState: 'different', source: 'fixture', hasBackboneEvidence: true })
+  expect(telecom.label).toContain('协议分歧')
+  expect(compactReturnRoute(telecom)).toBe(telecom.label)
   const unicom = protocolRouteDisplay(UUID, initial[1]!, node.protocols!.unicom!, 24, NOW)
   expect(unicom.protocolState).toBe('same')
   expect(unicom.label).toBe('10099 → 4837 混合')
   expect(unicom.detail).toContain('不代表商业线路认证')
 })
-test('same ASN label but different IP path is still a protocol disagreement', () => {
+test('same observed backbone with a different IP does not imply backbone disagreement', () => {
   const node = parse()
   node.protocols!.unicom!.tcp!.hops[0]!.ips = ['162.245.124.2']
   const group = protocolEvidenceGroups(UUID, node.protocols!, 24, NOW).find(g => g.carrier === 'unicom')!
   expect(group.rows[0]!.display.label).toEqual(group.rows[1]!.display.label)
-  expect(group.summary.protocolState).toBe('different')
+  expect(group.summary.protocolState).toBe('same')
 })
 test('per-protocol TTL boundaries and permission failure do not reuse the other path', () => {
   const node = parse()
   const paths = node.protocols!.unicom!
   paths.tcp!.collectedAt = new Date(Date.parse(AT) - 1).toISOString()
   const base = resolveReturnRoutes({ version: 1, nodes: {} }, UUID, true, 1, NOW)[1]!
-  expect(protocolRouteDisplay(UUID, base, paths, 1, Date.parse(AT) + 3599999)).toMatchObject({ status: 'unknown', protocolState: 'partial' })
+  expect(protocolRouteDisplay(UUID, base, paths, 1, Date.parse(AT) + 3599999)).toMatchObject({ status: 'fresh-auto', protocolState: 'partial' })
   expect(protocolRouteDisplay(UUID, base, paths, 1, Date.parse(AT) + 3600000)).toMatchObject({ status: 'expired', label: '已过期' })
   paths.tcp!.collectedAt = AT
   paths.tcp!.status = 'permission-denied'
   paths.tcp!.hops = []
   paths.tcp!.reachedTarget = false
-  expect(protocolRouteDisplay(UUID, base, paths, 24, NOW)).toMatchObject({ status: 'unknown', protocolState: 'partial' })
+  expect(protocolRouteDisplay(UUID, base, paths, 24, NOW)).toMatchObject({ status: 'fresh-auto', protocolState: 'partial' })
 })
 test('manual UUID override and newer saved data remain authoritative', () => {
   const document = parseReturnRouteConfig({ version: 1, nodes: { [UUID]: { manual: { telecom: { label: '我的 手动线路', updatedAt: AT } } } } }).document
@@ -109,7 +110,7 @@ test('one unknown protocol cannot be promoted by an identical successful path', 
   expect(group.summary.protocolState).toBe('same')
 })
 for (const [carrier, sequence, label] of [
-  ['telecom', [4134, 4809], 'CN2 GT 候选 / 163 混合'],
+  ['telecom', [4134, 4809], '163 → CN2 混合'],
   ['telecom', [4809, 4134], 'CN2 → 163 混合'],
   ['telecom', [23764, 23764], 'CTGNET'],
   ['unicom', [10099, 4837], '10099 → 4837 混合'],
@@ -124,9 +125,9 @@ for (const [carrier, sequence, label] of [
 }
 test('hidden hops, repeated router and ambiguous same-TTL ASNs cannot prove GIA', () => {
   const hops: ReturnHop[] = [{ ttl: 1, asns: [4809], ips: ['59.43.1.1'] }, { ttl: 2, asns: [4809], ips: ['59.43.1.1'] }]
-  expect(classifyReturnRoute('telecom', hops, true).label).toBe('CN2（不确定）')
+  expect(classifyReturnRoute('telecom', hops, true).label).toBe('CN2（部分观测）')
   hops[1]!.ips = ['59.43.1.2']
-  expect(classifyReturnRoute('telecom', hops, true).label).toBe('CN2（GIA 候选，未认证）')
+  expect(classifyReturnRoute('telecom', hops, true).label).toBe('CN2')
   expect(classifyReturnRoute('telecom', [...hops, { ttl: 3, asns: [] }], true).label).not.toContain('GIA')
   expect(classifyReturnRoute('telecom', [{ ttl: 1, asns: [4809, 4134] }, hops[1]!], true).confidence).toBe('uncertain')
 })

@@ -13,7 +13,7 @@ const nodes = useNodesStore()
       流量周期
     </h3>
     <p class="text-xs text-muted-foreground">
-      按节点独立保存，每月 1–31 日，北京时间 Asia/Shanghai 00:00 重置统计起点。短月份取最后一天，下月自动恢复所选日期；区间左闭右开。不会清零或删除累计计数器、历史样本，也不修改其他节点。
+      每台节点独立设置每月 1–31 日，北京时间 Asia/Shanghai 00:00 自动归零。短月份取最后一天，下月恢复原日期。需启用 Enhanced Traffic Cycle 轻量插件；服务端每分钟累计，浏览器关闭也继续运行。中途启用从当时开始统计，不修改机器累计。
     </p>
     <p v-if="app.trafficCycleConfig.error" role="alert" class="text-sm text-destructive">
       {{ app.trafficCycleConfig.error }}

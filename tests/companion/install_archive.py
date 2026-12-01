@@ -7,7 +7,7 @@ import sys
 import tarfile
 from pathlib import Path
 
-ALLOWED = {'enhanced_route_helper.py', 'enhanced_probe_v2.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE', 'BUILD.json'}
+ALLOWED = {'enhanced_route_helper.py', 'enhanced_probe_v2.py', 'enhanced_probe_tq.py', 'install.py', 'helper-version.json', 'enhanced-route-helper.service', 'enhanced-route-helper.openrc', 'helper.example.json', 'README.md', 'LICENSE', 'BUILD.json'}
 VERSION = json.loads(Path(__file__).resolve().parents[2].joinpath('companion/helper/helper-version.json').read_text())['version']
 PREFIX = f'enhanced-route-helper-{VERSION}/'
 
